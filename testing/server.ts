@@ -26,8 +26,9 @@ Bun.serve({
           }
 
           return Response.json({
-            accessToken: `mock-access-${crypto.randomUUID()}`,
-            refreshToken: `mock-refresh-${crypto.randomUUID()}`,
+            movementSocketUrl: "ws://aeroeye-video.redylab.dpdns.org/ws",
+            videoWebrtcUrl: "http://aeroeye-socket.redylab.dpdns.org/mystream/whep",
+            laravelSessionToken: `mock-laravel-session-${crypto.randomUUID()}`,
           });
         } catch {
           return Response.json({ error: "Invalid JSON body" }, { status: 400 });

@@ -43,6 +43,12 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
+data class UnitySessionConfig(
+    val movementSocketUrl: String,
+    val videoWebrtcUrl: String,
+    val laravelSessionToken: String
+)
+
 class MainActivity : ComponentActivity() {
     private val client = OkHttpClient()
 
@@ -59,8 +65,8 @@ class MainActivity : ComponentActivity() {
                         onLogin = { email, password ->
                             authenticate(email, password)
                         },
-                        onLoginSuccess = { accessToken, refreshToken ->
-                            launchUnityWithTokens(accessToken, refreshToken)
+                        onLoginSuccess = { sessionConfig ->
+                            launchUnityWithSession(sessionConfig)
                         }
                     )
                 }
@@ -68,16 +74,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchUnityWithTokens(accessToken: String, refreshToken: String) {
+    private fun launchUnityWithSession(config: UnitySessionConfig) {
         val intent = Intent(this, UnityPlayerGameActivity::class.java).apply {
-            putExtra("ACCESS_TOKEN", accessToken)
-            putExtra("REFRESH_TOKEN", refreshToken)
+            putExtra("MOVEMENT_SOCKET_URL", config.movementSocketUrl)
+            putExtra("VIDEO_WEBRTC_URL", config.videoWebrtcUrl)
+            putExtra("LARAVEL_SESSION_TOKEN", config.laravelSessionToken)
         }
         startActivity(intent)
-        finish() // Closes the 2D login panel once VR launches
+        finish()
     }
 
-    private suspend fun authenticate(email: String, password: String): Pair<String, String>? =
+    private suspend fun authenticate(email: String, password: String): UnitySessionConfig? =
         withContext(Dispatchers.IO) {
             try {
                 val json = JSONObject().apply {
@@ -92,10 +99,18 @@ class MainActivity : ComponentActivity() {
 
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@withContext null
-                    val responseJson = JSONObject(response.body?.string() ?: return@withContext null)
-                    val access = responseJson.getString("accessToken")
-                    val refresh = responseJson.optString("refreshToken", "")
-                    Pair(access, refresh)
+                    val responseJson =
+                        JSONObject(response.body?.string() ?: return@withContext null)
+
+                    val movementUrl = responseJson.getString("movementSocketUrl")
+                    val webrtcUrl = responseJson.getString("videoWebrtcUrl")
+                    val sessionToken = responseJson.getString("laravelSessionToken")
+
+                    UnitySessionConfig(
+                        movementSocketUrl = movementUrl,
+                        videoWebrtcUrl = webrtcUrl,
+                        laravelSessionToken = sessionToken
+                    )
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -106,8 +121,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun LoginScreen(
-    onLogin: suspend (String, String) -> Pair<String, String>?,
-    onLoginSuccess: (String, String) -> Unit
+    onLogin: suspend (String, String) -> UnitySessionConfig?,
+    onLoginSuccess: (UnitySessionConfig) -> Unit
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -125,10 +140,10 @@ fun LoginScreen(
         isLoading = true
         errorMessage = null
         scope.launch {
-            val result = onLogin(email.trim(), password)
+            val sessionConfig = onLogin(email.trim(), password)
             isLoading = false
-            if (result != null) {
-                onLoginSuccess(result.first, result.second)
+            if (sessionConfig != null) {
+                onLoginSuccess(sessionConfig)
             } else {
                 errorMessage = "Invalid credentials or server unreachable"
             }
@@ -282,7 +297,11 @@ fun LoginScreen(
                             .padding(top = 16.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(colors.errorContainer)
-                            .border(1.dp, colors.error.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .border(
+                                1.dp,
+                                colors.error.copy(alpha = 0.4f),
+                                RoundedCornerShape(12.dp)
+                            )
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -349,7 +368,7 @@ fun LoginScreenPreview() {
     AeroEyeTheme(darkTheme = true) {
         LoginScreen(
             onLogin = { _, _ -> null },
-            onLoginSuccess = { _, _ -> }
+            onLoginSuccess = { _ -> }
         )
     }
 }
