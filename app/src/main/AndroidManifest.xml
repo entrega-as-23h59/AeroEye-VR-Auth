@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Keep required="false" so 2D panel launch isn't blocked by VR compositor check -->
+    <uses-feature android:name="android.hardware.vr.headtracking" android:required="false" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -9,8 +13,9 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.AeroEye"
         android:usesCleartextTraffic="true"
-        tools:replace="android:icon,android:roundIcon,android:theme,android:label">
+        tools:replace="android:allowBackup,android:icon,android:roundIcon,android:theme,android:label">
 
+        <!-- 1. Standard 2D Activity: Opens immediately as a floating 2D window on Quest 3 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -18,20 +23,20 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="com.oculus.intent.category.VR" />
             </intent-filter>
-            <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
         </activity>
 
+        <!-- 2. Unity VR Activity: Switches the headset into immersive VR when launched -->
         <activity
             android:name="com.unity3d.player.UnityPlayerGameActivity"
             android:exported="false"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
             tools:replace="android:exported,android:screenOrientation">
             <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
+            <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s" />
         </activity>
 
     </application>
-
 </manifest>
