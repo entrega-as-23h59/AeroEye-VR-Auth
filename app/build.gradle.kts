@@ -59,4 +59,5 @@ dependencies {
 
     implementation(project(":unityLibrary"))
     implementation(libs.okhttp)
+    implementation(libs.androidx.compose.material.icons.extended)
 }
