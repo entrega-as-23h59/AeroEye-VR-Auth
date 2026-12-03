@@ -4,6 +4,7 @@ const PORT = 3030;
 const USERS: Record<string, string> = {
   "pilot@aeroeye.com": "quest3pass",
   "admin": "1234",
+  "a": "a"
 };
 
 Bun.serve({
@@ -26,8 +27,9 @@ Bun.serve({
           }
 
           return Response.json({
-            movementSocketUrl: "ws://aeroeye-video.redylab.dpdns.org/ws",
-            videoWebrtcUrl: "http://aeroeye-socket.redylab.dpdns.org/mystream/whep",
+            movementSocketUrl: "ws://aeroeye-socket.redylab.dpdns.org/ws/movement",
+	        drawSocketUrl: "ws://aeroeye-socket.redylab.dpdns.org/ws/draw",
+            videoWebrtcUrl: "http://aeroeye-video.redylab.dpdns.org/test/whep",
             laravelSessionToken: `mock-laravel-session-${crypto.randomUUID()}`,
           });
         } catch {

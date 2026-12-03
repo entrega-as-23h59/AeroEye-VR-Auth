@@ -45,6 +45,7 @@ import org.json.JSONObject
 
 data class UnitySessionConfig(
     val movementSocketUrl: String,
+    val drawSocketUrl: String,
     val videoWebrtcUrl: String,
     val laravelSessionToken: String
 )
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private fun launchUnityWithSession(config: UnitySessionConfig) {
         val intent = Intent(this, UnityPlayerGameActivity::class.java).apply {
             putExtra("MOVEMENT_SOCKET_URL", config.movementSocketUrl)
+            putExtra("DRAW_SOCKET_URL", config.drawSocketUrl)
             putExtra("VIDEO_WEBRTC_URL", config.videoWebrtcUrl)
             putExtra("LARAVEL_SESSION_TOKEN", config.laravelSessionToken)
         }
@@ -103,11 +105,13 @@ class MainActivity : ComponentActivity() {
                         JSONObject(response.body?.string() ?: return@withContext null)
 
                     val movementUrl = responseJson.getString("movementSocketUrl")
+                    val drawUrl = responseJson.getString("drawSocketUrl")
                     val webrtcUrl = responseJson.getString("videoWebrtcUrl")
                     val sessionToken = responseJson.getString("laravelSessionToken")
 
                     UnitySessionConfig(
                         movementSocketUrl = movementUrl,
+                        drawSocketUrl = drawUrl,
                         videoWebrtcUrl = webrtcUrl,
                         laravelSessionToken = sessionToken
                     )
