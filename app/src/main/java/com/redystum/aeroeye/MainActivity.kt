@@ -36,6 +36,7 @@ import com.redystum.aeroeye.data.AeroEyeApi
 import com.redystum.aeroeye.data.AeroEyeSession
 import com.redystum.aeroeye.data.Anomaly
 import com.redystum.aeroeye.data.LoginResult
+import com.redystum.aeroeye.data.MarkDoneResult
 import com.redystum.aeroeye.data.UnitySessionConfig
 import com.redystum.aeroeye.ui.AnomalySelectionScreen
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
@@ -56,6 +57,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     AeroEyeApp(
                         onLogin = { email, password -> api.login(email, password) },
+                        onMarkAnomalyDone = { session, anomaly ->
+                            api.markAnomalyDone(session.laravelSessionToken, anomaly.id)
+                        },
                         onAnomalySelected = { session, anomaly ->
                             launchUnityWithSession(session, anomaly)
                         }
@@ -85,6 +89,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AeroEyeApp(
     onLogin: suspend (String, String) -> LoginResult,
+    onMarkAnomalyDone: suspend (AeroEyeSession, Anomaly) -> MarkDoneResult,
     onAnomalySelected: (AeroEyeSession, Anomaly) -> Unit
 ) {
     var session by remember { mutableStateOf<AeroEyeSession?>(null) }
@@ -104,6 +109,22 @@ fun AeroEyeApp(
             session = currentSession,
             accountLabel = accountLabel,
             onSelect = { anomaly -> onAnomalySelected(currentSession, anomaly) },
+            onMarkDone = { anomaly ->
+                val activeSession = session
+                if (activeSession == null) {
+                    MarkDoneResult.Failure("Session expired. Please sign in again.")
+                } else {
+                    val result = onMarkAnomalyDone(activeSession, anomaly)
+                    if (result is MarkDoneResult.Success) {
+                        session = activeSession.copy(
+                            anomalies = activeSession.anomalies.map {
+                                if (it.id == anomaly.id) it.copy(done = true) else it
+                            }
+                        )
+                    }
+                    result
+                }
+            },
             onLogout = {
                 session = null
                 accountLabel = ""

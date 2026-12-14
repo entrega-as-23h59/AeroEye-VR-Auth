@@ -11,6 +11,7 @@ type Anomaly = {
   movementSocketUrl: string;
   drawSocketUrl: string;
   videoWebrtcUrl: string;
+  done: boolean;
 };
 
 const SOCKET_BASE = "ws://aeroeye-socket.redylab.dpdns.org";
@@ -34,6 +35,7 @@ function anomaly(
     movementSocketUrl: `${SOCKET_BASE}/ws/movement?${query}`,
     drawSocketUrl: `${SOCKET_BASE}/ws/draw?${query}`,
     videoWebrtcUrl: `${VIDEO_BASE}/test/whep?${query}`,
+    done: false,
   };
 }
 
@@ -118,6 +120,16 @@ const USERS: Record<string, { password: string; anomalies: Anomaly[] }> = {
   },
 };
 
+const ALL_ANOMALIES = Object.values(USERS).flatMap((user) => user.anomalies);
+
+// Anomalies marked as done through /api/anomalies/:id/complete.
+// Kept in memory: restarting the server resets every anomaly back to pending.
+const COMPLETED = new Set<string>();
+
+function withStatus(anomaly: Anomaly): Anomaly {
+  return { ...anomaly, done: COMPLETED.has(anomaly.id) };
+}
+
 Bun.serve({
   port: PORT,
   hostname: "0.0.0.0", // Listens on your local network so Quest 3 can reach your PC IP
@@ -141,11 +153,36 @@ Bun.serve({
 
           return Response.json({
             laravelSessionToken: `mock-laravel-session-${crypto.randomUUID()}`,
-            anomalies: user.anomalies,
+            anomalies: user.anomalies.map(withStatus),
           });
         } catch {
           return Response.json({ error: "Invalid JSON body" }, { status: 400 });
         }
+      },
+    },
+    "/api/anomalies/:id/complete": {
+      POST: (req) => {
+        const authorization = req.headers.get("authorization") ?? "";
+
+        if (!authorization.startsWith("Bearer mock-laravel-session-")) {
+          return Response.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
+        const anomaly = ALL_ANOMALIES.find(
+          (item) => item.id === req.params.id
+        );
+
+        if (!anomaly) {
+          return Response.json({ error: "Anomaly not found" }, { status: 404 });
+        }
+
+        COMPLETED.add(anomaly.id);
+
+        return Response.json({
+          success: true,
+          anomalyId: anomaly.id,
+          done: true,
+        });
       },
     },
     "/api/health": {

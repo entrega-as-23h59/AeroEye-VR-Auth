@@ -38,7 +38,8 @@ data class Anomaly(
     val type: AnomalyType,
     val movementSocketUrl: String,
     val drawSocketUrl: String,
-    val videoWebrtcUrl: String
+    val videoWebrtcUrl: String,
+    val done: Boolean = false
 )
 
 /** Everything the server returns on a successful login. */
@@ -77,6 +78,11 @@ data class UnitySessionConfig(
 sealed interface LoginResult {
     data class Success(val session: AeroEyeSession) : LoginResult
     data class Failure(val message: String) : LoginResult
+}
+
+sealed interface MarkDoneResult {
+    data object Success : MarkDoneResult
+    data class Failure(val message: String) : MarkDoneResult
 }
 
 private class AnomalyUrls(
@@ -136,6 +142,10 @@ object AeroEyeJson {
             ?: json.stringOrNull("machineName")
             ?: ""
 
+        val status = json.stringOrNull("status")?.lowercase()
+        val done = json.optBoolean("done", false) ||
+            status in setOf("done", "completed", "resolved", "fixed")
+
         return Anomaly(
             id = json.stringOrNull("id")
                 ?: json.stringOrNull("anomalyId")
@@ -152,7 +162,8 @@ object AeroEyeJson {
             ),
             movementSocketUrl = url("movementSocketUrl", fallback.movement),
             drawSocketUrl = url("drawSocketUrl", fallback.draw),
-            videoWebrtcUrl = url("videoWebrtcUrl", fallback.webrtc)
+            videoWebrtcUrl = url("videoWebrtcUrl", fallback.webrtc),
+            done = done
         )
     }
 

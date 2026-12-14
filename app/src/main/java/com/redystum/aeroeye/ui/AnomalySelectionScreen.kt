@@ -12,9 +12,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -26,16 +27,52 @@ import androidx.compose.ui.unit.dp
 import com.redystum.aeroeye.data.AeroEyeSession
 import com.redystum.aeroeye.data.Anomaly
 import com.redystum.aeroeye.data.AnomalyType
+import com.redystum.aeroeye.data.MarkDoneResult
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
+import kotlinx.coroutines.launch
+
+private val DoneColor = Color(0xFF81C784)
 
 @Composable
 fun AnomalySelectionScreen(
     session: AeroEyeSession,
     accountLabel: String,
     onSelect: (Anomaly) -> Unit,
+    onMarkDone: suspend (Anomaly) -> MarkDoneResult,
     onLogout: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var enterTarget by remember { mutableStateOf<Anomaly?>(null) }
+    var doneTarget by remember { mutableStateOf<Anomaly?>(null) }
+    var completingId by remember { mutableStateOf<String?>(null) }
+
+    val total = session.anomalies.size
+    val pending = session.anomalies.count { !it.done }
+    val subtitle = when {
+        total == 0 -> "No anomalies are assigned to this account"
+        pending == 0 -> "All $total anomalies are marked as done"
+        pending == total -> if (total == 1) "1 anomaly assigned to you" else "$total anomalies assigned to you"
+        else -> "$pending of $total anomalies still pending"
+    }
+
+    fun markAsDone(anomaly: Anomaly) {
+        if (completingId != null) return
+        doneTarget = null
+        completingId = anomaly.id
+        scope.launch {
+            val result = onMarkDone(anomaly)
+            completingId = null
+            snackbarHostState.showSnackbar(
+                when (result) {
+                    is MarkDoneResult.Success -> "Anomaly marked as done"
+                    is MarkDoneResult.Failure -> result.message
+                }
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -72,11 +109,7 @@ fun AnomalySelectionScreen(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = when (session.anomalies.size) {
-                    0 -> "No anomalies are assigned to this account"
-                    1 -> "1 anomaly assigned to you"
-                    else -> "${session.anomalies.size} anomalies assigned to you"
-                },
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant
             )
@@ -94,11 +127,42 @@ fun AnomalySelectionScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(session.anomalies, key = { it.id }) { anomaly ->
-                        AnomalyCard(anomaly = anomaly, onClick = { onSelect(anomaly) })
+                        AnomalyCard(
+                            anomaly = anomaly,
+                            isCompleting = completingId == anomaly.id,
+                            onEnter = { if (!anomaly.done) enterTarget = anomaly },
+                            onRequestMarkDone = { doneTarget = anomaly }
+                        )
                     }
                 }
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(16.dp)
+        )
+    }
+
+    enterTarget?.let { anomaly ->
+        EnterVrDialog(
+            anomaly = anomaly,
+            onDismiss = { enterTarget = null },
+            onConfirm = {
+                enterTarget = null
+                onSelect(anomaly)
+            }
+        )
+    }
+
+    doneTarget?.let { anomaly ->
+        MarkDoneDialog(
+            anomaly = anomaly,
+            onDismiss = { doneTarget = null },
+            onConfirm = { markAsDone(anomaly) }
+        )
     }
 }
 
@@ -153,77 +217,150 @@ private fun Header(accountLabel: String, onLogout: () -> Unit) {
 }
 
 @Composable
-private fun AnomalyCard(anomaly: Anomaly, onClick: () -> Unit) {
+private fun AnomalyCard(
+    anomaly: Anomaly,
+    isCompleting: Boolean,
+    onEnter: () -> Unit,
+    onRequestMarkDone: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     val accent = anomaly.type.accentColor()
 
     Card(
-        onClick = onClick,
+        onClick = onEnter,
+        enabled = !anomaly.done && !isCompleting,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
+        colors = CardDefaults.cardColors(
+            containerColor = colors.surfaceContainer,
+            disabledContainerColor = colors.surfaceContainerLow
+        ),
         border = BorderStroke(1.dp, colors.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.16f))
-                    .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.alpha(if (anomaly.done) 0.55f else 1f)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.16f))
+                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = anomaly.type.icon(),
+                        contentDescription = anomaly.type.label,
+                        tint = accent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = anomaly.businessName.ifBlank { "Unknown business" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    MetaRow(
+                        icon = Icons.Outlined.Factory,
+                        text = anomaly.factoryName.ifBlank { "Unknown factory" }
+                    )
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    MetaRow(
+                        icon = Icons.Outlined.PrecisionManufacturing,
+                        text = anomaly.machine.ifBlank { "Unknown machine" }
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Icon(
-                    imageVector = anomaly.type.icon(),
-                    contentDescription = anomaly.type.label,
-                    tint = accent,
-                    modifier = Modifier.size(24.dp)
+                    imageVector = if (anomaly.done) Icons.Outlined.CheckCircle else Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = if (anomaly.done) DoneColor else colors.onSurfaceVariant
                 )
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = anomaly.businessName.ifBlank { "Unknown business" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                MetaRow(
-                    icon = Icons.Outlined.Factory,
-                    text = anomaly.factoryName.ifBlank { "Unknown factory" }
-                )
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                MetaRow(
-                    icon = Icons.Outlined.PrecisionManufacturing,
-                    text = anomaly.machine.ifBlank { "Unknown machine" }
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 TypePill(type = anomaly.type, accent = accent)
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (anomaly.done) {
+                    DoneBadge()
+                } else {
+                    MarkDoneButton(isCompleting = isCompleting, onClick = onRequestMarkDone)
+                }
             }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = colors.onSurfaceVariant
-            )
         }
+    }
+}
+
+@Composable
+private fun MarkDoneButton(isCompleting: Boolean, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        enabled = !isCompleting,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        if (isCompleting) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Saving...", style = MaterialTheme.typography.labelMedium)
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.CheckCircle,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Mark as done", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun DoneBadge() {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(DoneColor.copy(alpha = 0.14f))
+            .border(1.dp, DoneColor.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.CheckCircle,
+            contentDescription = null,
+            tint = DoneColor,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "Done",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = DoneColor
+        )
     }
 }
 
@@ -273,6 +410,115 @@ private fun TypePill(type: AnomalyType, accent: Color) {
             color = accent
         )
     }
+}
+
+@Composable
+private fun EnterVrDialog(
+    anomaly: Anomaly,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.ViewInAr,
+                contentDescription = null,
+                tint = colors.primary
+            )
+        },
+        title = { Text("Enter VR mode?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "You're about to enter VR mode for " +
+                        "${anomaly.businessName.ifBlank { "this business" }} to fix a " +
+                        "${anomaly.type.label.lowercase()} anomaly."
+                )
+                Text(
+                    text = "Factory: ${anomaly.factoryName.ifBlank { "Unknown" }}\n" +
+                        "Machine: ${anomaly.machine.ifBlank { "Unknown" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) {
+                Icon(
+                    imageVector = Icons.Outlined.ViewInAr,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Continue")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun MarkDoneDialog(
+    anomaly: Anomaly,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.CheckCircle,
+                contentDescription = null,
+                tint = colors.error
+            )
+        },
+        title = { Text("Mark as done?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "You're about to mark the ${anomaly.type.label.lowercase()} anomaly on " +
+                        "${anomaly.machine.ifBlank { "this machine" }} as done."
+                )
+                Text(
+                    text = "${anomaly.businessName.ifBlank { "Unknown business" }} · " +
+                        anomaly.factoryName.ifBlank { "Unknown factory" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+                Text(
+                    text = "This action is irreversible.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.error
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.error,
+                    contentColor = colors.onError
+                )
+            ) {
+                Text("Mark as done")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -350,7 +596,8 @@ private fun AnomalySelectionPreview() {
                         type = AnomalyType.OIL_LEAKAGE,
                         movementSocketUrl = "",
                         drawSocketUrl = "",
-                        videoWebrtcUrl = ""
+                        videoWebrtcUrl = "",
+                        done = true
                     ),
                     Anomaly(
                         id = "3",
@@ -376,6 +623,7 @@ private fun AnomalySelectionPreview() {
             ),
             accountLabel = "pilot@aeroeye.com",
             onSelect = {},
+            onMarkDone = { MarkDoneResult.Success },
             onLogout = {}
         )
     }
