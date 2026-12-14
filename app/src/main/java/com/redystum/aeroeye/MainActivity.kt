@@ -32,26 +32,18 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.redystum.aeroeye.data.AeroEyeApi
+import com.redystum.aeroeye.data.AeroEyeSession
+import com.redystum.aeroeye.data.Anomaly
+import com.redystum.aeroeye.data.LoginResult
+import com.redystum.aeroeye.data.UnitySessionConfig
+import com.redystum.aeroeye.ui.AnomalySelectionScreen
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
 import com.unity3d.player.UnityPlayerGameActivity
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-
-data class UnitySessionConfig(
-    val movementSocketUrl: String,
-    val drawSocketUrl: String,
-    val videoWebrtcUrl: String,
-    val laravelSessionToken: String
-)
 
 class MainActivity : ComponentActivity() {
-    private val client = OkHttpClient()
+    private val api = AeroEyeApi()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,12 +54,10 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    LoginScreen(
-                        onLogin = { email, password ->
-                            authenticate(email, password)
-                        },
-                        onLoginSuccess = { sessionConfig ->
-                            launchUnityWithSession(sessionConfig)
+                    AeroEyeApp(
+                        onLogin = { email, password -> api.login(email, password) },
+                        onAnomalySelected = { session, anomaly ->
+                            launchUnityWithSession(session, anomaly)
                         }
                     )
                 }
@@ -75,58 +65,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchUnityWithSession(config: UnitySessionConfig) {
+    private fun launchUnityWithSession(session: AeroEyeSession, anomaly: Anomaly) {
+        val config = UnitySessionConfig.from(session, anomaly)
         val intent = Intent(this, UnityPlayerGameActivity::class.java).apply {
             putExtra("MOVEMENT_SOCKET_URL", config.movementSocketUrl)
             putExtra("DRAW_SOCKET_URL", config.drawSocketUrl)
             putExtra("VIDEO_WEBRTC_URL", config.videoWebrtcUrl)
             putExtra("LARAVEL_SESSION_TOKEN", config.laravelSessionToken)
+            putExtra("ANOMALY_TYPE", config.anomalyType)
+            putExtra("BUSINESS_NAME", config.businessName)
+            putExtra("FACTORY_NAME", config.factoryName)
+            putExtra("MACHINE", config.machine)
         }
+        // MainActivity is kept alive so the user can pick another anomaly after VR.
         startActivity(intent)
-        finish()
     }
+}
 
-    private suspend fun authenticate(email: String, password: String): UnitySessionConfig? =
-        withContext(Dispatchers.IO) {
-            try {
-                val json = JSONObject().apply {
-                    put("email", email)
-                    put("password", password)
-                }
-                val body = json.toString().toRequestBody("application/json".toMediaType())
-                val request = Request.Builder()
-                    .url("https://aeroeye-auth.redylab.dpdns.org/api/login")
-                    .post(body)
-                    .build()
+@Composable
+fun AeroEyeApp(
+    onLogin: suspend (String, String) -> LoginResult,
+    onAnomalySelected: (AeroEyeSession, Anomaly) -> Unit
+) {
+    var session by remember { mutableStateOf<AeroEyeSession?>(null) }
+    var accountLabel by remember { mutableStateOf("") }
 
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@withContext null
-                    val responseJson =
-                        JSONObject(response.body?.string() ?: return@withContext null)
-
-                    val movementUrl = responseJson.getString("movementSocketUrl")
-                    val drawUrl = responseJson.getString("drawSocketUrl")
-                    val webrtcUrl = responseJson.getString("videoWebrtcUrl")
-                    val sessionToken = responseJson.getString("laravelSessionToken")
-
-                    UnitySessionConfig(
-                        movementSocketUrl = movementUrl,
-                        drawSocketUrl = drawUrl,
-                        videoWebrtcUrl = webrtcUrl,
-                        laravelSessionToken = sessionToken
-                    )
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                null
+    val currentSession = session
+    if (currentSession == null) {
+        LoginScreen(
+            onLogin = onLogin,
+            onAuthenticated = { authenticatedSession, email ->
+                accountLabel = email
+                session = authenticatedSession
             }
-        }
+        )
+    } else {
+        AnomalySelectionScreen(
+            session = currentSession,
+            accountLabel = accountLabel,
+            onSelect = { anomaly -> onAnomalySelected(currentSession, anomaly) },
+            onLogout = {
+                session = null
+                accountLabel = ""
+            }
+        )
+    }
 }
 
 @Composable
 fun LoginScreen(
-    onLogin: suspend (String, String) -> UnitySessionConfig?,
-    onLoginSuccess: (UnitySessionConfig) -> Unit
+    onLogin: suspend (String, String) -> LoginResult,
+    onAuthenticated: (AeroEyeSession, String) -> Unit
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -144,12 +133,16 @@ fun LoginScreen(
         isLoading = true
         errorMessage = null
         scope.launch {
-            val sessionConfig = onLogin(email.trim(), password)
-            isLoading = false
-            if (sessionConfig != null) {
-                onLoginSuccess(sessionConfig)
-            } else {
-                errorMessage = "Invalid credentials or server unreachable"
+            when (val result = onLogin(email.trim(), password)) {
+                is LoginResult.Success -> {
+                    isLoading = false
+                    onAuthenticated(result.session, email.trim())
+                }
+
+                is LoginResult.Failure -> {
+                    isLoading = false
+                    errorMessage = result.message
+                }
             }
         }
     }
@@ -214,7 +207,7 @@ fun LoginScreen(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Sign in to launch spatial telemetry & live feed",
+                    text = "Sign in to review and fix your factory anomalies",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant
                 )
@@ -326,7 +319,7 @@ fun LoginScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Primary VR Launch Button
+                // Primary sign in button
                 Button(
                     onClick = { submitLogin() },
                     enabled = !isLoading && email.isNotBlank() && password.isNotBlank(),
@@ -349,13 +342,13 @@ fun LoginScreen(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Outlined.ViewInAr,
+                            imageVector = Icons.Outlined.Login,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Sign In & Enter VR",
+                            text = "Sign In",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -371,8 +364,8 @@ fun LoginScreen(
 fun LoginScreenPreview() {
     AeroEyeTheme(darkTheme = true) {
         LoginScreen(
-            onLogin = { _, _ -> null },
-            onLoginSuccess = { _ -> }
+            onLogin = { _, _ -> LoginResult.Failure("Invalid credentials") },
+            onAuthenticated = { _, _ -> }
         )
     }
 }
