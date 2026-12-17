@@ -90,7 +90,7 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
          * Production auth server. For the local test server (testing/server.ts) use:
          * http://<your-pc-ip>:3030
          */
-        const val BASE_URL = "https://aeroeye-auth.redylab.dpdns.org"
+        const val BASE_URL = "https://api.redylab.dpdns.org"
         const val LOGIN_URL = "$BASE_URL/api/login"
 
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()

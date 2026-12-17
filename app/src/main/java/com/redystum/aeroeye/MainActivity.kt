@@ -1,5 +1,6 @@
 package com.redystum.aeroeye
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +41,7 @@ import com.redystum.aeroeye.data.LoginResult
 import com.redystum.aeroeye.data.MarkDoneResult
 import com.redystum.aeroeye.data.UnitySessionConfig
 import com.redystum.aeroeye.ui.AnomalySelectionScreen
+import com.redystum.aeroeye.ui.OnboardingScreen
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
 import com.unity3d.player.UnityPlayerGameActivity
 import kotlinx.coroutines.launch
@@ -46,9 +49,14 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val api = AeroEyeApi()
 
+    private val preferences by lazy {
+        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val showOnboardingFirst = !preferences.getBoolean(KEY_ONBOARDING_SEEN, false)
         setContent {
             AeroEyeTheme(darkTheme = true) {
                 Surface(
@@ -56,6 +64,10 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     AeroEyeApp(
+                        showOnboardingInitially = showOnboardingFirst,
+                        onOnboardingFinished = {
+                            preferences.edit().putBoolean(KEY_ONBOARDING_SEEN, true).apply()
+                        },
                         onLogin = { email, password -> api.login(email, password) },
                         onMarkAnomalyDone = { session, anomaly ->
                             api.markAnomalyDone(session.laravelSessionToken, anomaly.id)
@@ -84,21 +96,37 @@ class MainActivity : ComponentActivity() {
         // MainActivity is kept alive so the user can pick another anomaly after VR.
         startActivity(intent)
     }
+
+    companion object {
+        private const val PREFERENCES_NAME = "aeroeye_preferences"
+        private const val KEY_ONBOARDING_SEEN = "onboarding_seen"
+    }
 }
 
 @Composable
 fun AeroEyeApp(
     onLogin: suspend (String, String) -> LoginResult,
     onMarkAnomalyDone: suspend (AeroEyeSession, Anomaly) -> MarkDoneResult,
-    onAnomalySelected: (AeroEyeSession, Anomaly) -> Unit
+    onAnomalySelected: (AeroEyeSession, Anomaly) -> Unit,
+    showOnboardingInitially: Boolean = false,
+    onOnboardingFinished: () -> Unit = {}
 ) {
+    var showOnboarding by rememberSaveable { mutableStateOf(showOnboardingInitially) }
     var session by remember { mutableStateOf<AeroEyeSession?>(null) }
     var accountLabel by remember { mutableStateOf("") }
 
+    fun finishOnboarding() {
+        onOnboardingFinished()
+        showOnboarding = false
+    }
+
     val currentSession = session
-    if (currentSession == null) {
+    if (showOnboarding) {
+        OnboardingScreen(onFinish = { finishOnboarding() })
+    } else if (currentSession == null) {
         LoginScreen(
             onLogin = onLogin,
+            onOpenOnboarding = { showOnboarding = true },
             onAuthenticated = { authenticatedSession, email ->
                 accountLabel = email
                 session = authenticatedSession
@@ -136,7 +164,8 @@ fun AeroEyeApp(
 @Composable
 fun LoginScreen(
     onLogin: suspend (String, String) -> LoginResult,
-    onAuthenticated: (AeroEyeSession, String) -> Unit
+    onAuthenticated: (AeroEyeSession, String) -> Unit,
+    onOpenOnboarding: () -> Unit = {}
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -374,6 +403,25 @@ fun LoginScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Re-open the onboarding walkthrough
+                TextButton(
+                    onClick = onOpenOnboarding,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.HelpOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "View onboarding",
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }
