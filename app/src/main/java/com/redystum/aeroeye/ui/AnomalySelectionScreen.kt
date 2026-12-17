@@ -37,6 +37,9 @@ private val DoneColor = Color(0xFF81C784)
 fun AnomalySelectionScreen(
     session: AeroEyeSession,
     accountLabel: String,
+    isLoading: Boolean,
+    loadError: String?,
+    onRetry: () -> Unit,
     onSelect: (Anomaly) -> Unit,
     onMarkDone: suspend (Anomaly) -> MarkDoneResult,
     onLogout: () -> Unit
@@ -52,6 +55,8 @@ fun AnomalySelectionScreen(
     val total = session.anomalies.size
     val pending = session.anomalies.count { !it.done }
     val subtitle = when {
+        isLoading && total == 0 -> "Fetching anomalies assigned to you..."
+        loadError != null && total == 0 -> "Anomalies could not be loaded"
         total == 0 -> "No anomalies are assigned to this account"
         pending == 0 -> "All $total anomalies are marked as done"
         pending == total -> if (total == 1) "1 anomaly assigned to you" else "$total anomalies assigned to you"
@@ -67,7 +72,7 @@ fun AnomalySelectionScreen(
             completingId = null
             snackbarHostState.showSnackbar(
                 when (result) {
-                    is MarkDoneResult.Success -> "Anomaly marked as done"
+                    is MarkDoneResult.Success -> "Anomaly resolved"
                     is MarkDoneResult.Failure -> result.message
                 }
             )
@@ -116,10 +121,12 @@ fun AnomalySelectionScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            if (session.anomalies.isEmpty()) {
-                EmptyState()
-            } else {
-                LazyVerticalGrid(
+            when {
+                isLoading && session.anomalies.isEmpty() -> LoadingState()
+                loadError != null && session.anomalies.isEmpty() ->
+                    LoadErrorState(message = loadError, onRetry = onRetry)
+                session.anomalies.isEmpty() -> EmptyState()
+                else -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 340.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -263,7 +270,7 @@ private fun AnomalyCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = anomaly.businessName.ifBlank { "Unknown business" },
+                        text = anomaly.businessName.ifBlank { "Anomaly #${anomaly.id}" },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
@@ -522,6 +529,74 @@ private fun MarkDoneDialog(
 }
 
 @Composable
+private fun LoadingState() {
+    val colors = MaterialTheme.colorScheme
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 64.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(32.dp),
+                strokeWidth = 3.dp
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Loading your anomalies...",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoadErrorState(message: String, onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Outlined.CloudOff,
+                contentDescription = null,
+                tint = colors.error,
+                modifier = Modifier.size(44.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Could not load anomalies",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = onRetry) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Try again")
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyState() {
     val colors = MaterialTheme.colorScheme
 
@@ -622,6 +697,9 @@ private fun AnomalySelectionPreview() {
                 )
             ),
             accountLabel = "pilot@aeroeye.com",
+            isLoading = false,
+            loadError = null,
+            onRetry = {},
             onSelect = {},
             onMarkDone = { MarkDoneResult.Success },
             onLogout = {}

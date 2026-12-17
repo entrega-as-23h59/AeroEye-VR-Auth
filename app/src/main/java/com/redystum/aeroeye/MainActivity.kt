@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.redystum.aeroeye.data.AeroEyeApi
 import com.redystum.aeroeye.data.AeroEyeSession
+import com.redystum.aeroeye.data.AnomaliesResult
 import com.redystum.aeroeye.data.Anomaly
 import com.redystum.aeroeye.data.LoginResult
 import com.redystum.aeroeye.data.MarkDoneResult
@@ -69,8 +70,11 @@ class MainActivity : ComponentActivity() {
                             preferences.edit().putBoolean(KEY_ONBOARDING_SEEN, true).apply()
                         },
                         onLogin = { email, password -> api.login(email, password) },
+                        onLoadAnomalies = { session ->
+                            api.fetchAnomalies(session.laravelSessionToken)
+                        },
                         onMarkAnomalyDone = { session, anomaly ->
-                            api.markAnomalyDone(session.laravelSessionToken, anomaly.id)
+                            api.resolveAnomaly(session.laravelSessionToken, anomaly.id)
                         },
                         onAnomalySelected = { session, anomaly ->
                             launchUnityWithSession(session, anomaly)
@@ -106,6 +110,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AeroEyeApp(
     onLogin: suspend (String, String) -> LoginResult,
+    onLoadAnomalies: suspend (AeroEyeSession) -> AnomaliesResult,
     onMarkAnomalyDone: suspend (AeroEyeSession, Anomaly) -> MarkDoneResult,
     onAnomalySelected: (AeroEyeSession, Anomaly) -> Unit,
     showOnboardingInitially: Boolean = false,
@@ -113,7 +118,9 @@ fun AeroEyeApp(
 ) {
     var showOnboarding by rememberSaveable { mutableStateOf(showOnboardingInitially) }
     var session by remember { mutableStateOf<AeroEyeSession?>(null) }
-    var accountLabel by remember { mutableStateOf("") }
+    var isLoadingAnomalies by remember { mutableStateOf(false) }
+    var anomaliesError by remember { mutableStateOf<String?>(null) }
+    var loadAttempt by remember { mutableStateOf(0) }
 
     fun finishOnboarding() {
         onOnboardingFinished()
@@ -121,21 +128,46 @@ fun AeroEyeApp(
     }
 
     val currentSession = session
+
+    LaunchedEffect(currentSession?.laravelSessionToken, loadAttempt) {
+        val activeSession = currentSession ?: return@LaunchedEffect
+        isLoadingAnomalies = true
+        anomaliesError = null
+
+        when (val result = onLoadAnomalies(activeSession)) {
+            is AnomaliesResult.Success -> {
+                if (session?.laravelSessionToken == activeSession.laravelSessionToken) {
+                    session = activeSession.copy(anomalies = result.anomalies)
+                }
+            }
+
+            is AnomaliesResult.Failure -> {
+                if (session?.laravelSessionToken == activeSession.laravelSessionToken) {
+                    anomaliesError = result.message
+                }
+            }
+        }
+
+        isLoadingAnomalies = false
+    }
+
     if (showOnboarding) {
         OnboardingScreen(onFinish = { finishOnboarding() })
     } else if (currentSession == null) {
         LoginScreen(
             onLogin = onLogin,
             onOpenOnboarding = { showOnboarding = true },
-            onAuthenticated = { authenticatedSession, email ->
-                accountLabel = email
+            onAuthenticated = { authenticatedSession ->
                 session = authenticatedSession
             }
         )
     } else {
         AnomalySelectionScreen(
             session = currentSession,
-            accountLabel = accountLabel,
+            accountLabel = currentSession.accountName.ifBlank { currentSession.accountEmail },
+            isLoading = isLoadingAnomalies,
+            loadError = anomaliesError,
+            onRetry = { loadAttempt++ },
             onSelect = { anomaly -> onAnomalySelected(currentSession, anomaly) },
             onMarkDone = { anomaly ->
                 val activeSession = session
@@ -145,9 +177,7 @@ fun AeroEyeApp(
                     val result = onMarkAnomalyDone(activeSession, anomaly)
                     if (result is MarkDoneResult.Success) {
                         session = activeSession.copy(
-                            anomalies = activeSession.anomalies.map {
-                                if (it.id == anomaly.id) it.copy(done = true) else it
-                            }
+                            anomalies = activeSession.anomalies.filterNot { it.id == anomaly.id }
                         )
                     }
                     result
@@ -155,7 +185,8 @@ fun AeroEyeApp(
             },
             onLogout = {
                 session = null
-                accountLabel = ""
+                anomaliesError = null
+                isLoadingAnomalies = false
             }
         )
     }
@@ -164,7 +195,7 @@ fun AeroEyeApp(
 @Composable
 fun LoginScreen(
     onLogin: suspend (String, String) -> LoginResult,
-    onAuthenticated: (AeroEyeSession, String) -> Unit,
+    onAuthenticated: (AeroEyeSession) -> Unit,
     onOpenOnboarding: () -> Unit = {}
 ) {
     var email by remember { mutableStateOf("") }
@@ -186,7 +217,7 @@ fun LoginScreen(
             when (val result = onLogin(email.trim(), password)) {
                 is LoginResult.Success -> {
                     isLoading = false
-                    onAuthenticated(result.session, email.trim())
+                    onAuthenticated(result.session)
                 }
 
                 is LoginResult.Failure -> {
@@ -434,7 +465,7 @@ fun LoginScreenPreview() {
     AeroEyeTheme(darkTheme = true) {
         LoginScreen(
             onLogin = { _, _ -> LoginResult.Failure("Invalid credentials") },
-            onAuthenticated = { _, _ -> }
+            onAuthenticated = { }
         )
     }
 }

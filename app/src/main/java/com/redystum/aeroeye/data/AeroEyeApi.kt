@@ -29,12 +29,8 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
                     val body = response.body?.string().orEmpty()
 
                     if (!response.isSuccessful) {
-                        val serverMessage = runCatching {
-                            JSONObject(body).optString("error").ifBlank { null }
-                        }.getOrNull()
-
                         return@withContext LoginResult.Failure(
-                            serverMessage ?: when (response.code) {
+                            serverMessage(body) ?: when (response.code) {
                                 401, 403 -> "Invalid email or password"
                                 else -> "Server error (${response.code})"
                             }
@@ -51,13 +47,44 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
             }
         }
 
-    suspend fun markAnomalyDone(sessionToken: String, anomalyId: String): MarkDoneResult =
+    suspend fun fetchAnomalies(sessionToken: String): AnomaliesResult =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(ANOMALIES_URL)
+                .header("Authorization", "Bearer $sessionToken")
+                .get()
+                .build()
+
+            try {
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+
+                    if (!response.isSuccessful) {
+                        return@withContext AnomaliesResult.Failure(
+                            serverMessage(body) ?: when (response.code) {
+                                401, 403 -> "Session expired. Please sign in again."
+                                else -> "Could not load anomalies (${response.code})"
+                            }
+                        )
+                    }
+
+                    val anomalies = AeroEyeJson.parseAnomalies(body)
+                        ?: return@withContext AnomaliesResult.Failure("Unexpected server response")
+
+                    AnomaliesResult.Success(anomalies)
+                }
+            } catch (e: IOException) {
+                AnomaliesResult.Failure("Server unreachable. Check your connection.")
+            }
+        }
+
+    suspend fun resolveAnomaly(sessionToken: String, anomalyId: String): MarkDoneResult =
         withContext(Dispatchers.IO) {
             val encodedId = URLEncoder.encode(anomalyId, "UTF-8")
             val request = Request.Builder()
-                .url("$BASE_URL/api/anomalies/$encodedId/complete")
+                .url("$ANOMALIES_URL/$encodedId/resolve")
                 .header("Authorization", "Bearer $sessionToken")
-                .post(JSONObject().toString().toRequestBody(JSON_MEDIA_TYPE))
+                .patch(ByteArray(0).toRequestBody())
                 .build()
 
             try {
@@ -66,17 +93,11 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
                         return@withContext MarkDoneResult.Success
                     }
 
-                    val serverMessage = runCatching {
-                        JSONObject(response.body?.string().orEmpty())
-                            .optString("error")
-                            .ifBlank { null }
-                    }.getOrNull()
-
                     MarkDoneResult.Failure(
-                        serverMessage ?: when (response.code) {
+                        serverMessage(response.body?.string().orEmpty()) ?: when (response.code) {
                             401, 403 -> "Session expired. Please sign in again."
                             404 -> "This anomaly no longer exists"
-                            else -> "Could not mark anomaly as done (${response.code})"
+                            else -> "Could not resolve anomaly (${response.code})"
                         }
                     )
                 }
@@ -85,6 +106,12 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
             }
         }
 
+    private fun serverMessage(body: String): String? = runCatching {
+        val json = JSONObject(body)
+        json.optString("message").ifBlank { null }
+            ?: json.optString("error").ifBlank { null }
+    }.getOrNull()
+
     companion object {
         /**
          * Production auth server. For the local test server (testing/server.ts) use:
@@ -92,6 +119,7 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
          */
         const val BASE_URL = "https://api.redylab.dpdns.org"
         const val LOGIN_URL = "$BASE_URL/api/login"
+        const val ANOMALIES_URL = "$BASE_URL/api/anomalies"
 
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
     }

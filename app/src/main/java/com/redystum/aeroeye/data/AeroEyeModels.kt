@@ -42,10 +42,12 @@ data class Anomaly(
     val done: Boolean = false
 )
 
-/** Everything the server returns on a successful login. */
+/** Everything the app keeps from a successful login. */
 data class AeroEyeSession(
     val laravelSessionToken: String,
-    val anomalies: List<Anomaly>
+    val anomalies: List<Anomaly> = emptyList(),
+    val accountName: String = "",
+    val accountEmail: String = ""
 )
 
 /** Values handed over to the Unity activity once an anomaly is selected. */
@@ -80,9 +82,33 @@ sealed interface LoginResult {
     data class Failure(val message: String) : LoginResult
 }
 
+sealed interface AnomaliesResult {
+    data class Success(val anomalies: List<Anomaly>) : AnomaliesResult
+    data class Failure(val message: String) : AnomaliesResult
+}
+
 sealed interface MarkDoneResult {
     data object Success : MarkDoneResult
     data class Failure(val message: String) : MarkDoneResult
+}
+
+/**
+ * Static stream endpoints used by Unity. The anomaly id is appended to each one.
+ * Replace these with the real URLs once they exist.
+ */
+object AeroEyeStreams {
+    private const val MOVEMENT_SOCKET_BASE = "ws://aeroeye-socket.redylab.dpdns.org/ws/movement"
+    private const val DRAW_SOCKET_BASE = "ws://aeroeye-socket.redylab.dpdns.org/ws/draw"
+    private const val VIDEO_WEBRTC_BASE = "http://aeroeye-video.redylab.dpdns.org/test/whep"
+
+
+    // TODO: replace by commented
+//    fun movement(anomalyId: String) = "$MOVEMENT_SOCKET_BASE/$anomalyId"
+    fun movement(anomalyId: String) = "$MOVEMENT_SOCKET_BASE"
+//    fun draw(anomalyId: String) = "$DRAW_SOCKET_BASE/$anomalyId"
+    fun draw(anomalyId: String) = "$DRAW_SOCKET_BASE"
+//    fun videoWebrtc(anomalyId: String) = "$VIDEO_WEBRTC_BASE/$anomalyId"
+    fun videoWebrtc(anomalyId: String) = "$VIDEO_WEBRTC_BASE"
 }
 
 private class AnomalyUrls(
@@ -91,7 +117,7 @@ private class AnomalyUrls(
     val webrtc: String
 )
 
-/** Tolerant parser for the login payload. */
+/** Tolerant parsers for the AeroEye API payloads. */
 object AeroEyeJson {
 
     fun parseLogin(body: String): AeroEyeSession? = try {
@@ -100,10 +126,37 @@ object AeroEyeJson {
         null
     }
 
+    /** Parses GET /api/anomalies (Laravel paginator or a plain array). */
+    fun parseAnomalies(body: String): List<Anomaly>? = try {
+        val trimmed = body.trim()
+        val array = if (trimmed.startsWith("[")) {
+            JSONArray(trimmed)
+        } else {
+            JSONObject(trimmed).optJSONArray("data") ?: return null
+        }
+
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                add(parseAnomaly(item, AnomalyUrls("", "", ""), index))
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     fun parseSession(root: JSONObject): AeroEyeSession? {
-        val token = root.stringOrNull("laravelSessionToken")
-            ?: root.stringOrNull("token")
+        val token = root.stringOrNull("token")
+            ?: root.stringOrNull("laravelSessionToken")
             ?: return null
+
+        val user = root.optJSONObject("user")
+        val accountName = user?.stringOrNull("name")
+            ?: root.stringOrNull("name")
+            ?: ""
+        val accountEmail = user?.stringOrNull("email")
+            ?: root.stringOrNull("email")
+            ?: ""
 
         val rootUrls = root.optJSONObject("urls")
         val fallback = AnomalyUrls(
@@ -129,44 +182,81 @@ object AeroEyeJson {
             }
         }
 
-        return AeroEyeSession(laravelSessionToken = token, anomalies = anomalies)
+        return AeroEyeSession(
+            laravelSessionToken = token,
+            anomalies = anomalies,
+            accountName = accountName,
+            accountEmail = accountEmail
+        )
     }
 
     private fun parseAnomaly(json: JSONObject, fallback: AnomalyUrls, index: Int): Anomaly {
+        val id = json.optString("id").takeIf { it.isNotBlank() } ?: "anomaly-$index"
+
         val nestedUrls = json.optJSONObject("urls")
 
-        fun url(key: String, defaultValue: String): String =
-            json.stringOrNull(key) ?: nestedUrls?.stringOrNull(key) ?: defaultValue
+        fun url(key: String, defaultUrl: String): String =
+            json.stringOrNull(key) ?: nestedUrls?.stringOrNull(key) ?: defaultUrl
 
-        val machine = json.stringOrNull("machine")
-            ?: json.stringOrNull("machineName")
-            ?: ""
+        val businessObject = json.optJSONObject("business")
+        val factoryObject = json.optJSONObject("factory")
+        val machineObject = json.optJSONObject("machine")
+        val historyObject = json.optJSONObject("history")
+
+        val businessName = firstNonBlank(
+            json.stringOrNull("businessName"),
+            json.stringOrNull("business_name"),
+            json.stringOrNull("business"),
+            businessObject?.stringOrNull("name"),
+            businessObject?.stringOrNull("businessName"),
+            historyObject?.stringOrNull("business_name")
+        )
+
+        val factoryName = firstNonBlank(
+            json.stringOrNull("factoryName"),
+            json.stringOrNull("factory_name"),
+            json.stringOrNull("factory"),
+            factoryObject?.stringOrNull("name"),
+            factoryObject?.stringOrNull("factoryName"),
+            historyObject?.stringOrNull("factory_name")
+        )
+
+        val machine = firstNonBlank(
+            json.stringOrNull("machineName"),
+            json.stringOrNull("machine_name"),
+            json.stringOrNull("machine"),
+            machineObject?.stringOrNull("name"),
+            machineObject?.stringOrNull("machine_name"),
+            historyObject?.stringOrNull("machine")
+        )
 
         val status = json.stringOrNull("status")?.lowercase()
+        val solvedAt = json.stringOrNull("solved_at")
         val done = json.optBoolean("done", false) ||
-            status in setOf("done", "completed", "resolved", "fixed")
+            solvedAt != null ||
+            status in setOf("done", "completed", "resolved", "fixed", "solved")
 
         return Anomaly(
-            id = json.stringOrNull("id")
-                ?: json.stringOrNull("anomalyId")
-                ?: "anomaly-$index",
-            businessName = json.stringOrNull("businessName")
-                ?: json.stringOrNull("business")
-                ?: "",
-            factoryName = json.stringOrNull("factoryName")
-                ?: json.stringOrNull("factory")
-                ?: "",
+            id = id,
+            businessName = businessName,
+            factoryName = factoryName,
             machine = machine,
             type = AnomalyType.fromApi(
                 json.stringOrNull("anomalyType") ?: json.stringOrNull("type")
             ),
-            movementSocketUrl = url("movementSocketUrl", fallback.movement),
-            drawSocketUrl = url("drawSocketUrl", fallback.draw),
-            videoWebrtcUrl = url("videoWebrtcUrl", fallback.webrtc),
+            movementSocketUrl = url("movementSocketUrl", fallback.movement)
+                .ifBlank { AeroEyeStreams.movement(id) },
+            drawSocketUrl = url("drawSocketUrl", fallback.draw)
+                .ifBlank { AeroEyeStreams.draw(id) },
+            videoWebrtcUrl = url("videoWebrtcUrl", fallback.webrtc)
+                .ifBlank { AeroEyeStreams.videoWebrtc(id) },
             done = done
         )
     }
 
+    private fun firstNonBlank(vararg values: String?): String =
+        values.firstOrNull { !it.isNullOrBlank() } ?: ""
+
     private fun JSONObject.stringOrNull(key: String): String? =
-        optString(key).takeIf { it.isNotBlank() && it != "null" }
+        (opt(key) as? String)?.takeIf { it.isNotBlank() && it != "null" }
 }
