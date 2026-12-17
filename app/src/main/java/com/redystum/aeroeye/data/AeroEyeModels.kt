@@ -199,6 +199,7 @@ object AeroEyeJson {
             json.stringOrNull(key) ?: nestedUrls?.stringOrNull(key) ?: defaultUrl
 
         val businessObject = json.optJSONObject("business")
+        val enterpriseObject = json.optJSONObject("enterprise")
         val factoryObject = json.optJSONObject("factory")
         val machineObject = json.optJSONObject("machine")
         val historyObject = json.optJSONObject("history")
@@ -206,10 +207,16 @@ object AeroEyeJson {
         val businessName = firstNonBlank(
             json.stringOrNull("businessName"),
             json.stringOrNull("business_name"),
+            json.stringOrNull("enterpriseName"),
+            json.stringOrNull("enterprise_name"),
             json.stringOrNull("business"),
+            json.stringOrNull("enterprise"),
             businessObject?.stringOrNull("name"),
             businessObject?.stringOrNull("businessName"),
-            historyObject?.stringOrNull("business_name")
+            enterpriseObject?.stringOrNull("name"),
+            enterpriseObject?.stringOrNull("enterprise_name"),
+            historyObject?.stringOrNull("business_name"),
+            historyObject?.stringOrNull("enterprise_name")
         )
 
         val factoryName = firstNonBlank(
@@ -227,6 +234,7 @@ object AeroEyeJson {
             json.stringOrNull("machine"),
             machineObject?.stringOrNull("name"),
             machineObject?.stringOrNull("machine_name"),
+            historyObject?.stringOrNull("machine_name"),
             historyObject?.stringOrNull("machine")
         )
 
