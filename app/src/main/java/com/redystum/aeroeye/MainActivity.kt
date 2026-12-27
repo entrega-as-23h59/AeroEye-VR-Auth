@@ -3,6 +3,7 @@ package com.redystum.aeroeye
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -35,11 +36,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.redystum.aeroeye.data.AeroEyeApi
+import com.redystum.aeroeye.data.ActionResult
 import com.redystum.aeroeye.data.AeroEyeSession
 import com.redystum.aeroeye.data.AnomaliesResult
 import com.redystum.aeroeye.data.Anomaly
 import com.redystum.aeroeye.data.LoginResult
-import com.redystum.aeroeye.data.MarkDoneResult
 import com.redystum.aeroeye.data.UnitySessionConfig
 import com.redystum.aeroeye.ui.AnomalySelectionScreen
 import com.redystum.aeroeye.ui.OnboardingScreen
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val showOnboardingFirst = !preferences.getBoolean(KEY_ONBOARDING_SEEN, false)
+        val storedSession = readStoredSession()
         setContent {
             AeroEyeTheme(darkTheme = true) {
                 Surface(
@@ -65,6 +67,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     AeroEyeApp(
+                        initialSession = storedSession,
                         showOnboardingInitially = showOnboardingFirst,
                         onOnboardingFinished = {
                             preferences.edit().putBoolean(KEY_ONBOARDING_SEEN, true).apply()
@@ -73,25 +76,65 @@ class MainActivity : ComponentActivity() {
                         onLoadAnomalies = { session ->
                             api.fetchAnomalies(session.laravelSessionToken)
                         },
+                        onStartAnomaly = { session, anomaly ->
+                            api.startAnomaly(session.laravelSessionToken, anomaly.id)
+                        },
                         onMarkAnomalyDone = { session, anomaly ->
                             api.resolveAnomaly(session.laravelSessionToken, anomaly.id)
                         },
                         onAnomalySelected = { session, anomaly ->
                             launchUnityWithSession(session, anomaly)
-                        }
+                        },
+                        onSessionStored = { session -> storeSession(session) },
+                        onSessionCleared = { clearStoredSession() }
                     )
                 }
             }
         }
     }
 
+    private fun readStoredSession(): AeroEyeSession? {
+        val token = preferences.getString(KEY_SESSION_TOKEN, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+
+        return AeroEyeSession(
+            laravelSessionToken = token,
+            accountName = preferences.getString(KEY_ACCOUNT_NAME, "").orEmpty(),
+            accountEmail = preferences.getString(KEY_ACCOUNT_EMAIL, "").orEmpty()
+        )
+    }
+
+    private fun storeSession(session: AeroEyeSession) {
+        preferences.edit()
+            .putString(KEY_SESSION_TOKEN, session.laravelSessionToken)
+            .putString(KEY_ACCOUNT_NAME, session.accountName)
+            .putString(KEY_ACCOUNT_EMAIL, session.accountEmail)
+            .apply()
+    }
+
+    private fun clearStoredSession() {
+        preferences.edit()
+            .remove(KEY_SESSION_TOKEN)
+            .remove(KEY_ACCOUNT_NAME)
+            .remove(KEY_ACCOUNT_EMAIL)
+            .apply()
+    }
+
     private fun launchUnityWithSession(session: AeroEyeSession, anomaly: Anomaly) {
         val config = UnitySessionConfig.from(session, anomaly)
+        if (config.movementSocketUrl.isBlank()) {
+            Log.e("AeroEye", "REVERB_APP_KEY is not set in AeroEyeStreams, the drone cannot be moved")
+        }
         val intent = Intent(this, UnityPlayerGameActivity::class.java).apply {
             putExtra("MOVEMENT_SOCKET_URL", config.movementSocketUrl)
             putExtra("DRAW_SOCKET_URL", config.drawSocketUrl)
             putExtra("VIDEO_WEBRTC_URL", config.videoWebrtcUrl)
             putExtra("LARAVEL_SESSION_TOKEN", config.laravelSessionToken)
+            // Unity saves the annotations with PUT {API_BASE_URL}/api/anomalies/{ANOMALY_ID}
+            putExtra("API_BASE_URL", config.apiBaseUrl)
+            putExtra("ANOMALY_ID", config.anomalyId)
+            putExtra("DRONE_ID", config.droneId)
             putExtra("ANOMALY_TYPE", config.anomalyType)
             putExtra("BUSINESS_NAME", config.businessName)
             putExtra("FACTORY_NAME", config.factoryName)
@@ -104,6 +147,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val PREFERENCES_NAME = "aeroeye_preferences"
         private const val KEY_ONBOARDING_SEEN = "onboarding_seen"
+        private const val KEY_SESSION_TOKEN = "session_token"
+        private const val KEY_ACCOUNT_NAME = "account_name"
+        private const val KEY_ACCOUNT_EMAIL = "account_email"
     }
 }
 
@@ -111,13 +157,18 @@ class MainActivity : ComponentActivity() {
 fun AeroEyeApp(
     onLogin: suspend (String, String) -> LoginResult,
     onLoadAnomalies: suspend (AeroEyeSession) -> AnomaliesResult,
-    onMarkAnomalyDone: suspend (AeroEyeSession, Anomaly) -> MarkDoneResult,
+    onStartAnomaly: suspend (AeroEyeSession, Anomaly) -> ActionResult,
+    onMarkAnomalyDone: suspend (AeroEyeSession, Anomaly) -> ActionResult,
     onAnomalySelected: (AeroEyeSession, Anomaly) -> Unit,
+    initialSession: AeroEyeSession? = null,
     showOnboardingInitially: Boolean = false,
-    onOnboardingFinished: () -> Unit = {}
+    onOnboardingFinished: () -> Unit = {},
+    onSessionStored: (AeroEyeSession) -> Unit = {},
+    onSessionCleared: () -> Unit = {}
 ) {
     var showOnboarding by rememberSaveable { mutableStateOf(showOnboardingInitially) }
-    var session by remember { mutableStateOf<AeroEyeSession?>(null) }
+    var session by remember { mutableStateOf(initialSession) }
+    var sessionNotice by remember { mutableStateOf<String?>(null) }
     var isLoadingAnomalies by remember { mutableStateOf(false) }
     var anomaliesError by remember { mutableStateOf<String?>(null) }
     var loadAttempt by remember { mutableStateOf(0) }
@@ -125,6 +176,14 @@ fun AeroEyeApp(
     fun finishOnboarding() {
         onOnboardingFinished()
         showOnboarding = false
+    }
+
+    fun signOut(notice: String? = null) {
+        session = null
+        sessionNotice = notice
+        anomaliesError = null
+        isLoadingAnomalies = false
+        onSessionCleared()
     }
 
     val currentSession = session
@@ -138,6 +197,14 @@ fun AeroEyeApp(
             is AnomaliesResult.Success -> {
                 if (session?.laravelSessionToken == activeSession.laravelSessionToken) {
                     session = activeSession.copy(anomalies = result.anomalies)
+                }
+            }
+
+            is AnomaliesResult.Unauthorized -> {
+                if (session?.laravelSessionToken == activeSession.laravelSessionToken) {
+                    session = null
+                    sessionNotice = "Your session expired. Please sign in again."
+                    onSessionCleared()
                 }
             }
 
@@ -156,9 +223,12 @@ fun AeroEyeApp(
     } else if (currentSession == null) {
         LoginScreen(
             onLogin = onLogin,
+            initialError = sessionNotice,
             onOpenOnboarding = { showOnboarding = true },
             onAuthenticated = { authenticatedSession ->
+                sessionNotice = null
                 session = authenticatedSession
+                onSessionStored(authenticatedSession)
             }
         )
     } else {
@@ -168,14 +238,37 @@ fun AeroEyeApp(
             isLoading = isLoadingAnomalies,
             loadError = anomaliesError,
             onRetry = { loadAttempt++ },
-            onSelect = { anomaly -> onAnomalySelected(currentSession, anomaly) },
+            onSelect = { anomaly ->
+                val activeSession = session
+                if (activeSession == null) {
+                    ActionResult.Failure("Session expired. Please sign in again.")
+                } else if (anomaly.droneId == null) {
+                    ActionResult.Failure("This anomaly has no drone")
+                } else {
+                    // The server answers 409 when starting an anomaly already in progress.
+                    val result = if (anomaly.inProgress) {
+                        ActionResult.Success
+                    } else {
+                        onStartAnomaly(activeSession, anomaly)
+                    }
+                    if (result is ActionResult.Success) {
+                        session = activeSession.copy(
+                            anomalies = activeSession.anomalies.map {
+                                if (it.id == anomaly.id) it.copy(inProgress = true) else it
+                            }
+                        )
+                        onAnomalySelected(activeSession, anomaly)
+                    }
+                    result
+                }
+            },
             onMarkDone = { anomaly ->
                 val activeSession = session
                 if (activeSession == null) {
-                    MarkDoneResult.Failure("Session expired. Please sign in again.")
+                    ActionResult.Failure("Session expired. Please sign in again.")
                 } else {
                     val result = onMarkAnomalyDone(activeSession, anomaly)
-                    if (result is MarkDoneResult.Success) {
+                    if (result is ActionResult.Success) {
                         session = activeSession.copy(
                             anomalies = activeSession.anomalies.filterNot { it.id == anomaly.id }
                         )
@@ -183,11 +276,7 @@ fun AeroEyeApp(
                     result
                 }
             },
-            onLogout = {
-                session = null
-                anomaliesError = null
-                isLoadingAnomalies = false
-            }
+            onLogout = { signOut() }
         )
     }
 }
@@ -196,13 +285,14 @@ fun AeroEyeApp(
 fun LoginScreen(
     onLogin: suspend (String, String) -> LoginResult,
     onAuthenticated: (AeroEyeSession) -> Unit,
-    onOpenOnboarding: () -> Unit = {}
+    onOpenOnboarding: () -> Unit = {},
+    initialError: String? = null
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf(initialError) }
 
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current

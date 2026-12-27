@@ -60,11 +60,13 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
                     val body = response.body?.string().orEmpty()
 
                     if (!response.isSuccessful) {
+                        // Only 401 means the saved login is no longer valid.
+                        if (response.code == 401) {
+                            return@withContext AnomaliesResult.Unauthorized
+                        }
+
                         return@withContext AnomaliesResult.Failure(
-                            serverMessage(body) ?: when (response.code) {
-                                401, 403 -> "Session expired. Please sign in again."
-                                else -> "Could not load anomalies (${response.code})"
-                            }
+                            serverMessage(body) ?: "Could not load anomalies (${response.code})"
                         )
                     }
 
@@ -78,33 +80,43 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
             }
         }
 
-    suspend fun resolveAnomaly(sessionToken: String, anomalyId: String): MarkDoneResult =
-        withContext(Dispatchers.IO) {
-            val encodedId = URLEncoder.encode(anomalyId, "UTF-8")
-            val request = Request.Builder()
-                .url("$ANOMALIES_URL/$encodedId/resolve")
-                .header("Authorization", "Bearer $sessionToken")
-                .patch(ByteArray(0).toRequestBody())
-                .build()
+    suspend fun resolveAnomaly(sessionToken: String, anomalyId: String): ActionResult =
+        patchAnomaly(sessionToken, anomalyId, action = "resolve", actionLabel = "resolve")
 
-            try {
-                client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        return@withContext MarkDoneResult.Success
-                    }
+    suspend fun startAnomaly(sessionToken: String, anomalyId: String): ActionResult =
+        patchAnomaly(sessionToken, anomalyId, action = "start", actionLabel = "start")
 
-                    MarkDoneResult.Failure(
-                        serverMessage(response.body?.string().orEmpty()) ?: when (response.code) {
-                            401, 403 -> "Session expired. Please sign in again."
-                            404 -> "This anomaly no longer exists"
-                            else -> "Could not resolve anomaly (${response.code})"
-                        }
-                    )
+    private suspend fun patchAnomaly(
+        sessionToken: String,
+        anomalyId: String,
+        action: String,
+        actionLabel: String
+    ): ActionResult = withContext(Dispatchers.IO) {
+        val encodedId = URLEncoder.encode(anomalyId, "UTF-8")
+        val request = Request.Builder()
+            .url("$ANOMALIES_URL/$encodedId/$action")
+            .header("Authorization", "Bearer $sessionToken")
+            .patch(ByteArray(0).toRequestBody())
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    return@withContext ActionResult.Success
                 }
-            } catch (e: IOException) {
-                MarkDoneResult.Failure("Server unreachable. Check your connection.")
+
+                ActionResult.Failure(
+                    serverMessage(response.body?.string().orEmpty()) ?: when (response.code) {
+                        401, 403 -> "Session expired. Please sign in again."
+                        404 -> "This anomaly no longer exists"
+                        else -> "Could not $actionLabel anomaly (${response.code})"
+                    }
+                )
             }
+        } catch (e: IOException) {
+            ActionResult.Failure("Server unreachable. Check your connection.")
         }
+    }
 
     private fun serverMessage(body: String): String? = runCatching {
         val json = JSONObject(body)
@@ -114,8 +126,8 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
 
     companion object {
         /**
-         * Production auth server. For the local test server (testing/server.ts) use:
-         * http://<your-pc-ip>:3030
+         * AeroEye backend. On a Quest, 127.0.0.1 is the headset itself: use the PC's
+         * LAN IP (or `adb reverse tcp:8000 tcp:8000`) when testing against a local server.
          */
         const val BASE_URL = "https://api.redylab.dpdns.org"
         const val LOGIN_URL = "$BASE_URL/api/login"

@@ -24,10 +24,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.redystum.aeroeye.data.ActionResult
 import com.redystum.aeroeye.data.AeroEyeSession
 import com.redystum.aeroeye.data.Anomaly
 import com.redystum.aeroeye.data.AnomalyType
-import com.redystum.aeroeye.data.MarkDoneResult
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
 import kotlinx.coroutines.launch
 
@@ -40,8 +40,8 @@ fun AnomalySelectionScreen(
     isLoading: Boolean,
     loadError: String?,
     onRetry: () -> Unit,
-    onSelect: (Anomaly) -> Unit,
-    onMarkDone: suspend (Anomaly) -> MarkDoneResult,
+    onSelect: suspend (Anomaly) -> ActionResult,
+    onMarkDone: suspend (Anomaly) -> ActionResult,
     onLogout: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -51,6 +51,7 @@ fun AnomalySelectionScreen(
     var enterTarget by remember { mutableStateOf<Anomaly?>(null) }
     var doneTarget by remember { mutableStateOf<Anomaly?>(null) }
     var completingId by remember { mutableStateOf<String?>(null) }
+    var startingId by remember { mutableStateOf<String?>(null) }
 
     val total = session.anomalies.size
     val pending = session.anomalies.count { !it.done }
@@ -72,10 +73,23 @@ fun AnomalySelectionScreen(
             completingId = null
             snackbarHostState.showSnackbar(
                 when (result) {
-                    is MarkDoneResult.Success -> "Anomaly resolved"
-                    is MarkDoneResult.Failure -> result.message
+                    is ActionResult.Success -> "Anomaly resolved"
+                    is ActionResult.Failure -> result.message
                 }
             )
+        }
+    }
+
+    fun enterVr(anomaly: Anomaly) {
+        if (startingId != null) return
+        enterTarget = null
+        startingId = anomaly.id
+        scope.launch {
+            val result = onSelect(anomaly)
+            startingId = null
+            if (result is ActionResult.Failure) {
+                snackbarHostState.showSnackbar(result.message)
+            }
         }
     }
 
@@ -137,6 +151,7 @@ fun AnomalySelectionScreen(
                         AnomalyCard(
                             anomaly = anomaly,
                             isCompleting = completingId == anomaly.id,
+                            isStarting = startingId == anomaly.id,
                             onEnter = { if (!anomaly.done) enterTarget = anomaly },
                             onRequestMarkDone = { doneTarget = anomaly }
                         )
@@ -157,10 +172,7 @@ fun AnomalySelectionScreen(
         EnterVrDialog(
             anomaly = anomaly,
             onDismiss = { enterTarget = null },
-            onConfirm = {
-                enterTarget = null
-                onSelect(anomaly)
-            }
+            onConfirm = { enterVr(anomaly) }
         )
     }
 
@@ -227,6 +239,7 @@ private fun Header(accountLabel: String, onLogout: () -> Unit) {
 private fun AnomalyCard(
     anomaly: Anomaly,
     isCompleting: Boolean,
+    isStarting: Boolean,
     onEnter: () -> Unit,
     onRequestMarkDone: () -> Unit
 ) {
@@ -235,7 +248,7 @@ private fun AnomalyCard(
 
     Card(
         onClick = onEnter,
-        enabled = !anomaly.done && !isCompleting,
+        enabled = !anomaly.done && !isCompleting && !isStarting,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = colors.surfaceContainer,
@@ -295,11 +308,18 @@ private fun AnomalyCard(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Icon(
-                    imageVector = if (anomaly.done) Icons.Outlined.CheckCircle else Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = if (anomaly.done) DoneColor else colors.onSurfaceVariant
-                )
+                if (isStarting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (anomaly.done) Icons.Outlined.CheckCircle else Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = if (anomaly.done) DoneColor else colors.onSurfaceVariant
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -700,8 +720,8 @@ private fun AnomalySelectionPreview() {
             isLoading = false,
             loadError = null,
             onRetry = {},
-            onSelect = {},
-            onMarkDone = { MarkDoneResult.Success },
+            onSelect = { ActionResult.Success },
+            onMarkDone = { ActionResult.Success },
             onLogout = {}
         )
     }

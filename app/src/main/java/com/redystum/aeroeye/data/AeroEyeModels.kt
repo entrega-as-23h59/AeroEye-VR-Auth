@@ -39,7 +39,10 @@ data class Anomaly(
     val movementSocketUrl: String,
     val drawSocketUrl: String,
     val videoWebrtcUrl: String,
-    val done: Boolean = false
+    val done: Boolean = false,
+    val inProgress: Boolean = false,
+    /** Drone that recorded the anomaly: selects its video stream and movement channel. */
+    val droneId: String? = null
 )
 
 /** Everything the app keeps from a successful login. */
@@ -56,7 +59,9 @@ data class UnitySessionConfig(
     val drawSocketUrl: String,
     val videoWebrtcUrl: String,
     val laravelSessionToken: String,
-    val anomalyId: String = "",
+    val apiBaseUrl: String,
+    val anomalyId: String,
+    val droneId: String,
     val anomalyType: String = "",
     val businessName: String = "",
     val factoryName: String = "",
@@ -66,9 +71,11 @@ data class UnitySessionConfig(
         fun from(session: AeroEyeSession, anomaly: Anomaly) = UnitySessionConfig(
             movementSocketUrl = anomaly.movementSocketUrl,
             drawSocketUrl = anomaly.drawSocketUrl,
-            videoWebrtcUrl = anomaly.videoWebrtcUrl,
+            videoWebrtcUrl = anomaly.videoWebrtcUrl.ifBlank { AeroEyeStreams.video(anomaly.droneId) },
             laravelSessionToken = session.laravelSessionToken,
+            apiBaseUrl = AeroEyeApi.BASE_URL,
             anomalyId = anomaly.id,
+            droneId = anomaly.droneId.orEmpty(),
             anomalyType = anomaly.type.label,
             businessName = anomaly.businessName,
             factoryName = anomaly.factoryName,
@@ -84,31 +91,38 @@ sealed interface LoginResult {
 
 sealed interface AnomaliesResult {
     data class Success(val anomalies: List<Anomaly>) : AnomaliesResult
+    data object Unauthorized : AnomaliesResult
     data class Failure(val message: String) : AnomaliesResult
 }
 
-sealed interface MarkDoneResult {
-    data object Success : MarkDoneResult
-    data class Failure(val message: String) : MarkDoneResult
+/** Result of an anomaly action (resolve, start, ...). */
+sealed interface ActionResult {
+    data object Success : ActionResult
+    data class Failure(val message: String) : ActionResult
 }
 
 /**
- * Static stream endpoints used by Unity. The anomaly id is appended to each one.
- * Replace these with the real URLs once they exist.
+ * Stream endpoints used by Unity, which adds the session token itself. The video is the live
+ * HLS stream of the drone. Movement goes through Laravel Reverb: Unity subscribes to
+ * private-drones.{droneId}.commands and sends the thumbsticks as client events.
  */
 object AeroEyeStreams {
-    private const val MOVEMENT_SOCKET_BASE = "ws://aeroeye-socket.redylab.dpdns.org/ws/movement"
+    /** REVERB_APP_KEY of the deployed backend (the public key, not REVERB_APP_SECRET). */
+    private const val REVERB_APP_KEY = "401155b054f85e6ad85a9d7c020844af"
+    private const val REVERB_BASE = "wss://ws.redylab.dpdns.org/app"
     private const val DRAW_SOCKET_BASE = "ws://aeroeye-socket.redylab.dpdns.org/ws/draw"
-    private const val VIDEO_WEBRTC_BASE = "http://aeroeye-video.redylab.dpdns.org/test/whep"
+    private const val VIDEO_BASE = "https://mediamtx.redylab.dpdns.org"
 
+    /** Empty while the Reverb key is not configured. */
+    fun movement() = if (REVERB_APP_KEY.isBlank()) "" else "$REVERB_BASE/$REVERB_APP_KEY"
 
     // TODO: replace by commented
-//    fun movement(anomalyId: String) = "$MOVEMENT_SOCKET_BASE/$anomalyId"
-    fun movement(anomalyId: String) = "$MOVEMENT_SOCKET_BASE"
 //    fun draw(anomalyId: String) = "$DRAW_SOCKET_BASE/$anomalyId"
     fun draw(anomalyId: String) = "$DRAW_SOCKET_BASE"
-//    fun videoWebrtc(anomalyId: String) = "$VIDEO_WEBRTC_BASE/$anomalyId"
-    fun videoWebrtc(anomalyId: String) = "$VIDEO_WEBRTC_BASE"
+
+    /** Empty when the drone is unknown, so another drone's stream is never shown. */
+    fun video(droneId: String?) =
+        if (droneId == null) "" else "$VIDEO_BASE/drone$droneId/index.m3u8"
 }
 
 private class AnomalyUrls(
@@ -253,14 +267,18 @@ object AeroEyeJson {
                 json.stringOrNull("anomalyType") ?: json.stringOrNull("type")
             ),
             movementSocketUrl = url("movementSocketUrl", fallback.movement)
-                .ifBlank { AeroEyeStreams.movement(id) },
+                .ifBlank { AeroEyeStreams.movement() },
             drawSocketUrl = url("drawSocketUrl", fallback.draw)
                 .ifBlank { AeroEyeStreams.draw(id) },
-            videoWebrtcUrl = url("videoWebrtcUrl", fallback.webrtc)
-                .ifBlank { AeroEyeStreams.videoWebrtc(id) },
-            done = done
+            videoWebrtcUrl = url("videoWebrtcUrl", fallback.webrtc),
+            done = done,
+            inProgress = status == "in_progress",
+            droneId = json.idOrNull("drone_id")
         )
     }
+
+    private fun JSONObject.idOrNull(key: String): String? =
+        optString(key).takeIf { it.isNotBlank() && it != "null" }
 
     private fun firstNonBlank(vararg values: String?): String =
         values.firstOrNull { !it.isNullOrBlank() } ?: ""
