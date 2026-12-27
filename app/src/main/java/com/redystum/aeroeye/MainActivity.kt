@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
         if (config.movementSocketUrl.isBlank()) {
             Log.e("AeroEye", "REVERB_APP_KEY is not set in AeroEyeStreams, the drone cannot be moved")
         }
+        Log.i("AeroEye", "Launching anomaly ${config.anomalyId} (${config.anomalyType}) with drone ${config.droneId}")
         val intent = Intent(this, UnityPlayerGameActivity::class.java).apply {
             putExtra("MOVEMENT_SOCKET_URL", config.movementSocketUrl)
             putExtra("DRAW_SOCKET_URL", config.drawSocketUrl)

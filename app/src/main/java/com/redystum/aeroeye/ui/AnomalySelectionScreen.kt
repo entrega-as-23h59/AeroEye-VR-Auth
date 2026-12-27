@@ -304,6 +304,10 @@ private fun AnomalyCard(
                         icon = Icons.Outlined.PrecisionManufacturing,
                         text = anomaly.machine.ifBlank { "Unknown machine" }
                     )
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    MetaRow(icon = Icons.Outlined.Flight, text = anomaly.droneLabel())
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
@@ -391,6 +395,10 @@ private fun DoneBadge() {
     }
 }
 
+/** Anomalies of the same machine look alike, so show which drone each one belongs to. */
+private fun Anomaly.droneLabel(): String =
+    (droneId?.let { "Drone $it" } ?: "No drone") + " · Anomaly #$id"
+
 @Composable
 private fun MetaRow(icon: ImageVector, text: String) {
     val colors = MaterialTheme.colorScheme
@@ -463,6 +471,11 @@ private fun EnterVrDialog(
                     "You're about to enter VR mode for " +
                         "${anomaly.businessName.ifBlank { "this business" }} to fix a " +
                         "${anomaly.type.label.lowercase()} anomaly."
+                )
+                Text(
+                    text = anomaly.droneLabel(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurface
                 )
                 Text(
                     text = "Factory: ${anomaly.factoryName.ifBlank { "Unknown" }}\n" +
