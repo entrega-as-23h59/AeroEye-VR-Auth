@@ -187,7 +187,7 @@ private fun LoginField(
 }
 
 @Composable
-private fun ErrorMessage(text: String) {
+internal fun ErrorMessage(text: String) {
     val colors = MaterialTheme.colorScheme
 
     Row(

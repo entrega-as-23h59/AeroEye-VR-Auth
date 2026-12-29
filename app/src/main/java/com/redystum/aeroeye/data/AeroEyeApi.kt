@@ -1,7 +1,9 @@
 package com.redystum.aeroeye.data
 
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -118,6 +120,43 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
         }
     }
 
+    /** Emails the user a link to choose a new password. */
+    suspend fun sendPasswordReset(sessionToken: String, userId: String): ActionResult =
+        withContext(Dispatchers.IO) {
+            val encodedId = URLEncoder.encode(userId, "UTF-8")
+            val request = Request.Builder()
+                .url("$USERS_URL/$encodedId/send-password-reset")
+                .header("Authorization", "Bearer $sessionToken")
+                // Without it Laravel redirects on errors, which would look like a success
+                .header("Accept", "application/json")
+                .post(ByteArray(0).toRequestBody())
+                .build()
+
+            // The server may only answer once the email is sent
+            val patientClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
+
+            try {
+                patientClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        return@withContext ActionResult.Success
+                    }
+
+                    ActionResult.Failure(
+                        when (response.code) {
+                            401 -> "Session expired. Please sign in again."
+                            429 -> "Too many attempts. Wait a moment and try again."
+                            else -> serverMessage(response.body?.string().orEmpty())
+                                ?: "Could not send the email (${response.code})"
+                        }
+                    )
+                }
+            } catch (e: SocketTimeoutException) {
+                ActionResult.Failure("The server took too long to answer. Check your inbox before trying again.")
+            } catch (e: IOException) {
+                ActionResult.Failure("Server unreachable. Check your connection.")
+            }
+        }
+
     private fun serverMessage(body: String): String? = runCatching {
         val json = JSONObject(body)
         json.optString("message").ifBlank { null }
@@ -132,6 +171,7 @@ class AeroEyeApi(private val client: OkHttpClient = OkHttpClient()) {
         const val BASE_URL = "https://api.redylab.dpdns.org"
         const val LOGIN_URL = "$BASE_URL/api/login"
         const val ANOMALIES_URL = "$BASE_URL/api/anomalies"
+        const val USERS_URL = "$BASE_URL/api/users"
 
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
     }

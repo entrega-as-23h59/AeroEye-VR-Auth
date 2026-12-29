@@ -22,6 +22,7 @@ import com.redystum.aeroeye.data.Anomaly
 import com.redystum.aeroeye.data.LoginResult
 import com.redystum.aeroeye.data.UnitySessionConfig
 import com.redystum.aeroeye.ui.AnomalySelectionScreen
+import com.redystum.aeroeye.ui.ChangePasswordScreen
 import com.redystum.aeroeye.ui.LoginScreen
 import com.redystum.aeroeye.ui.OnboardingScreen
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
@@ -65,6 +66,9 @@ class MainActivity : ComponentActivity() {
                         onMarkAnomalyDone = { session, anomaly ->
                             api.resolveAnomaly(session.laravelSessionToken, anomaly.id)
                         },
+                        onSendPasswordReset = { session ->
+                            api.sendPasswordReset(session.laravelSessionToken, session.userId)
+                        },
                         onAnomalySelected = { session, anomaly ->
                             launchUnityWithSession(session, anomaly)
                         },
@@ -84,7 +88,8 @@ class MainActivity : ComponentActivity() {
         return AeroEyeSession(
             laravelSessionToken = token,
             accountName = preferences.getString(KEY_ACCOUNT_NAME, "").orEmpty(),
-            accountEmail = preferences.getString(KEY_ACCOUNT_EMAIL, "").orEmpty()
+            accountEmail = preferences.getString(KEY_ACCOUNT_EMAIL, "").orEmpty(),
+            userId = preferences.getString(KEY_USER_ID, "").orEmpty()
         )
     }
 
@@ -93,6 +98,7 @@ class MainActivity : ComponentActivity() {
             .putString(KEY_SESSION_TOKEN, session.laravelSessionToken)
             .putString(KEY_ACCOUNT_NAME, session.accountName)
             .putString(KEY_ACCOUNT_EMAIL, session.accountEmail)
+            .putString(KEY_USER_ID, session.userId)
             .apply()
     }
 
@@ -101,6 +107,7 @@ class MainActivity : ComponentActivity() {
             .remove(KEY_SESSION_TOKEN)
             .remove(KEY_ACCOUNT_NAME)
             .remove(KEY_ACCOUNT_EMAIL)
+            .remove(KEY_USER_ID)
             .apply()
     }
 
@@ -134,6 +141,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SESSION_TOKEN = "session_token"
         private const val KEY_ACCOUNT_NAME = "account_name"
         private const val KEY_ACCOUNT_EMAIL = "account_email"
+        private const val KEY_USER_ID = "user_id"
     }
 }
 
@@ -143,6 +151,7 @@ fun AeroEyeApp(
     onLoadAnomalies: suspend (AeroEyeSession) -> AnomaliesResult,
     onStartAnomaly: suspend (AeroEyeSession, Anomaly) -> ActionResult,
     onMarkAnomalyDone: suspend (AeroEyeSession, Anomaly) -> ActionResult,
+    onSendPasswordReset: suspend (AeroEyeSession) -> ActionResult,
     onAnomalySelected: (AeroEyeSession, Anomaly) -> Unit,
     initialSession: AeroEyeSession? = null,
     showOnboardingInitially: Boolean = false,
@@ -151,6 +160,7 @@ fun AeroEyeApp(
     onSessionCleared: () -> Unit = {}
 ) {
     var showOnboarding by rememberSaveable { mutableStateOf(showOnboardingInitially) }
+    var showChangePassword by rememberSaveable { mutableStateOf(false) }
     var session by remember { mutableStateOf(initialSession) }
     var sessionNotice by remember { mutableStateOf<String?>(null) }
     var isLoadingAnomalies by remember { mutableStateOf(false) }
@@ -211,9 +221,22 @@ fun AeroEyeApp(
             onOpenOnboarding = { showOnboarding = true },
             onAuthenticated = { authenticatedSession ->
                 sessionNotice = null
+                showChangePassword = false
                 session = authenticatedSession
                 onSessionStored(authenticatedSession)
             }
+        )
+    } else if (showChangePassword) {
+        ChangePasswordScreen(
+            email = currentSession.accountEmail,
+            onSendEmail = {
+                if (currentSession.userId.isBlank()) {
+                    ActionResult.Failure("Sign out and sign in again, then retry.")
+                } else {
+                    onSendPasswordReset(currentSession)
+                }
+            },
+            onBack = { showChangePassword = false }
         )
     } else {
         AnomalySelectionScreen(
@@ -260,6 +283,7 @@ fun AeroEyeApp(
                     result
                 }
             },
+            onChangePassword = { showChangePassword = true },
             onLogout = { signOut() }
         )
     }

@@ -2,6 +2,7 @@ package com.redystum.aeroeye.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,6 +54,7 @@ fun AnomalySelectionScreen(
     onRetry: () -> Unit,
     onSelect: suspend (Anomaly) -> ActionResult,
     onMarkDone: suspend (Anomaly) -> ActionResult,
+    onChangePassword: () -> Unit,
     onLogout: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -131,6 +133,7 @@ fun AnomalySelectionScreen(
                     selectedId = current?.id,
                     accountLabel = accountLabel,
                     onPick = { selectedId = it.id },
+                    onChangePassword = onChangePassword,
                     onLogout = onLogout,
                     modifier = Modifier
                         .width(ListPaneWidth)
@@ -189,6 +192,7 @@ fun AnomalySelectionScreen(
                 selectedId = null,
                 accountLabel = accountLabel,
                 onPick = { selectedId = it.id },
+                onChangePassword = onChangePassword,
                 onLogout = onLogout,
                 emptyContent = { status(Modifier.fillMaxSize().padding(24.dp)) },
                 modifier = Modifier
@@ -229,6 +233,7 @@ private fun AnomalyListPane(
     selectedId: String?,
     accountLabel: String,
     onPick: (Anomaly) -> Unit,
+    onChangePassword: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
     emptyContent: @Composable () -> Unit = {}
@@ -272,17 +277,29 @@ private fun AnomalyListPane(
         HorizontalDivider(color = colors.outlineVariant)
 
         Row(
-            modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = accountLabel.ifBlank { "Signed in" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(ItemShape)
+                    .clickable(role = Role.Button, onClick = onChangePassword)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = accountLabel.ifBlank { "Signed in" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Change password",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.primary
+                )
+            }
             IconButton(onClick = onLogout, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.Logout,
@@ -625,6 +642,7 @@ private fun AnomalySelectionPreview() {
             onRetry = {},
             onSelect = { ActionResult.Success },
             onMarkDone = { ActionResult.Success },
+            onChangePassword = {},
             onLogout = {}
         )
     }

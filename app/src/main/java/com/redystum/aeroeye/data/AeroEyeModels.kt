@@ -50,7 +50,9 @@ data class AeroEyeSession(
     val laravelSessionToken: String,
     val anomalies: List<Anomaly> = emptyList(),
     val accountName: String = "",
-    val accountEmail: String = ""
+    val accountEmail: String = "",
+    /** Empty for logins saved before the app started keeping it. */
+    val userId: String = ""
 )
 
 /** Values handed over to the Unity activity once an anomaly is selected. */
@@ -200,7 +202,8 @@ object AeroEyeJson {
             laravelSessionToken = token,
             anomalies = anomalies,
             accountName = accountName,
-            accountEmail = accountEmail
+            accountEmail = accountEmail,
+            userId = user?.idOrNull("id") ?: root.idOrNull("user_id") ?: ""
         )
     }
 
