@@ -1,131 +1,199 @@
 package com.redystum.aeroeye.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.annotation.RawRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.redystum.aeroeye.R
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
+import kotlinx.coroutines.launch
 
-private data class Step(val icon: ImageVector, val title: String, val description: String)
+/** To change an animation, replace its 16:9 GIF in res/raw and keep the file name. */
+private data class Step(@param:RawRes val gif: Int, val title: String, val description: String)
 
 private val steps = listOf(
     Step(
-        icon = Icons.Outlined.TouchApp,
-        title = "1. Pick an anomaly",
-        description = "Choose a problem detected in one of your factories."
+        gif = R.raw.onboarding_choose,
+        title = "Choose an anomaly to solve",
+        description = "Pick one from your list and check where it is."
     ),
     Step(
-        icon = Icons.Outlined.ViewInAr,
-        title = "2. Enter VR",
-        description = "Inspect the machine through the drone and fix the problem."
+        gif = R.raw.onboarding_annotate,
+        title = "Annotate in VR",
+        description = "Enter VR, look through the drone and draw on the problem."
     ),
     Step(
-        icon = Icons.Outlined.CheckCircle,
-        title = "3. Mark it as done",
+        gif = R.raw.onboarding_done,
+        title = "Mark as done",
         description = "Close the anomaly once it is solved. This cannot be undone."
     )
 )
 
-/** Everything the user needs to know, on a single screen. */
+/** Windows shorter than this show the text beside the animation instead of below it. */
+private val ShortWindowHeight = 480.dp
+
+/** Shown the first time the app opens, and later from "How it works" on the login screen. */
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+    val pagerState = rememberPagerState(pageCount = { steps.size })
+    val scope = rememberCoroutineScope()
+    val isLastStep = pagerState.currentPage == steps.lastIndex
+
+    fun goTo(step: Int) {
+        scope.launch { pagerState.animateScrollToPage(step) }
+    }
+
+    BackHandler(enabled = pagerState.currentPage > 0) { goTo(pagerState.currentPage - 1) }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
-            .safeDrawingPadding(),
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
+            .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        val isWide = maxWidth >= WideLayoutMinWidth
+        val sideBySide = maxHeight < ShortWindowHeight && maxWidth > maxHeight
 
         Column(
             modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 32.dp, vertical = 24.dp)
-                .widthIn(max = 920.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .widthIn(max = 880.dp)
+                .fillMaxSize()
         ) {
-            AeroEyeMark(modifier = Modifier.width(120.dp))
+            HorizontalPager(
+                state = pagerState,
+                pageSpacing = 24.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) { index ->
+                StepPage(
+                    step = steps[index],
+                    playing = index == pagerState.settledPage,
+                    sideBySide = sideBySide
+                )
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            Text(
-                text = "Fix factory problems from your headset",
-                style = MaterialTheme.typography.displaySmall,
-                color = colors.onSurface,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(48.dp))
-
-            if (isWide) {
-                Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-                    steps.forEach { step ->
-                        Column(modifier = Modifier.weight(1f)) {
-                            StepIcon(step)
-                            Spacer(modifier = Modifier.height(16.dp))
-                            StepText(step)
-                        }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (!isLastStep) {
+                    TextButton(
+                        onClick = onFinish,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .height(56.dp)
+                    ) {
+                        Text(text = "Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
-                    steps.forEach { step ->
-                        Row {
-                            StepIcon(step)
-                            Spacer(modifier = Modifier.width(20.dp))
-                            Column(modifier = Modifier.weight(1f)) { StepText(step) }
-                        }
-                    }
-                }
+
+                StepIndicator(
+                    current = pagerState.currentPage,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+
+                PrimaryAction(
+                    text = if (isLastStep) "Start" else "Next",
+                    onClick = {
+                        if (isLastStep) onFinish() else goTo(pagerState.currentPage + 1)
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
             }
-
-            Spacer(modifier = Modifier.height(48.dp))
-
-            PrimaryAction(
-                text = "Get started",
-                onClick = onFinish,
-                modifier = Modifier.width(280.dp)
-            )
         }
     }
 }
 
 @Composable
-private fun StepIcon(step: Step) {
-    Icon(
-        imageVector = step.icon,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(36.dp)
+private fun StepPage(step: Step, playing: Boolean, sideBySide: Boolean) {
+    val animation: @Composable (Modifier) -> Unit = { modifier ->
+        GifImage(
+            gif = step.gif,
+            playing = playing,
+            modifier = modifier
+                .aspectRatio(16f / 9f)
+                .clip(ItemShape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, MaterialTheme.colorScheme.outline, ItemShape)
+        )
+    }
+
+    if (sideBySide) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(32.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            animation(Modifier.weight(1.2f))
+            Column(modifier = Modifier.weight(1f)) { StepText(step, TextAlign.Start) }
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            animation(Modifier.weight(1f, fill = false))
+            Spacer(modifier = Modifier.height(24.dp))
+            StepText(step, TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun StepText(step: Step, align: TextAlign) {
+    Text(
+        text = step.title,
+        style = MaterialTheme.typography.headlineMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        textAlign = align
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+        text = step.description,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = align
     )
 }
 
 @Composable
-private fun StepText(step: Step) {
-    Text(
-        text = step.title,
-        style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.onSurface
-    )
-    Spacer(modifier = Modifier.height(6.dp))
-    Text(
-        text = step.description,
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+private fun StepIndicator(current: Int, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(steps.size) { index ->
+            val selected = index == current
+            val width by animateDpAsState(if (selected) 24.dp else 8.dp, label = "stepWidth")
+            val color by animateColorAsState(
+                if (selected) colors.primary else colors.outline,
+                label = "stepColor"
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = width, height = 8.dp)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+        }
+    }
 }
 
 @Preview(widthDp = 1024, heightDp = 640)
