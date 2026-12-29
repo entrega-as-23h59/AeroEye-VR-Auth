@@ -1,218 +1,137 @@
 package com.redystum.aeroeye.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
-import kotlinx.coroutines.launch
 
-private data class OnboardingPage(
-    val icon: ImageVector,
-    val accent: Color,
-    val title: String,
-    val description: String
-)
+private data class Step(val icon: ImageVector, val title: String, val description: String)
 
-private val onboardingPages = listOf(
-    OnboardingPage(
-        icon = Icons.Outlined.FlightTakeoff,
-        accent = Color(0xFFD0BCFF),
-        title = "Welcome to AeroEye VR",
-        description = "Monitor your factories in real time and fix industrial anomalies " +
-            "from a single place, right from your headset."
+private val steps = listOf(
+    Step(
+        icon = Icons.Outlined.TouchApp,
+        title = "1. Pick an anomaly",
+        description = "Choose a problem detected in one of your factories."
     ),
-    OnboardingPage(
-        icon = Icons.Outlined.Factory,
-        accent = Color(0xFFFF8A65),
-        title = "Pick an anomaly",
-        description = "After signing in, choose the anomaly you want to fix. Each one shows " +
-            "the business, factory, machine and the type of problem detected."
-    ),
-    OnboardingPage(
+    Step(
         icon = Icons.Outlined.ViewInAr,
-        accent = Color(0xFF64B5F6),
-        title = "Fix it in VR",
-        description = "Confirm and step into VR mode to inspect the machine. When the problem " +
-            "is solved, mark the anomaly as done — this cannot be undone."
+        title = "2. Enter VR",
+        description = "Inspect the machine through the drone and fix the problem."
+    ),
+    Step(
+        icon = Icons.Outlined.CheckCircle,
+        title = "3. Mark it as done",
+        description = "Close the anomaly once it is solved. This cannot be undone."
     )
 )
 
+/** Everything the user needs to know, on a single screen. */
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val pagerState = rememberPagerState(pageCount = { onboardingPages.size })
-    val scope = rememberCoroutineScope()
-    val isLastPage = pagerState.currentPage == onboardingPages.lastIndex
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        colors.primary.copy(alpha = 0.16f),
-                        colors.background
-                    ),
-                    radius = 1000f
-                )
-            )
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .background(colors.background)
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center
     ) {
+        val isWide = maxWidth >= WideLayoutMinWidth
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 760.dp)
-                .align(Alignment.TopCenter)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 32.dp, vertical = 24.dp)
+                .widthIn(max = 920.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = onFinish) {
-                    Text("Skip")
-                }
-            }
+            AeroEyeMark(modifier = Modifier.width(120.dp))
 
-            HorizontalPager(
-                state = pagerState,
-                pageSpacing = 24.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) { index ->
-                OnboardingPageContent(page = onboardingPages[index])
-            }
+            Spacer(modifier = Modifier.height(20.dp))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                onboardingPages.indices.forEach { index ->
-                    val selected = index == pagerState.currentPage
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .height(8.dp)
-                            .width(if (selected) 24.dp else 8.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (selected) colors.primary
-                                else colors.onSurfaceVariant.copy(alpha = 0.35f)
-                            )
-                    )
-                }
-            }
+            Text(
+                text = "Fix factory problems from your headset",
+                style = MaterialTheme.typography.displaySmall,
+                color = colors.onSurface,
+                textAlign = TextAlign.Center
+            )
 
-            Button(
-                onClick = {
-                    if (isLastPage) {
-                        onFinish()
-                    } else {
-                        scope.launch {
-                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+            Spacer(modifier = Modifier.height(48.dp))
+
+            if (isWide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+                    steps.forEach { step ->
+                        Column(modifier = Modifier.weight(1f)) {
+                            StepIcon(step)
+                            Spacer(modifier = Modifier.height(16.dp))
+                            StepText(step)
                         }
                     }
-                },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-            ) {
-                Text(
-                    text = if (isLastPage) "Get started" else "Next",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (!isLastPage) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Icon(
-                        imageVector = Icons.Outlined.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
+                    steps.forEach { step ->
+                        Row {
+                            StepIcon(step)
+                            Spacer(modifier = Modifier.width(20.dp))
+                            Column(modifier = Modifier.weight(1f)) { StepText(step) }
+                        }
+                    }
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun OnboardingPageContent(page: OnboardingPage) {
-    val colors = MaterialTheme.colorScheme
+            Spacer(modifier = Modifier.height(48.dp))
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 8.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .size(96.dp)
-                .clip(CircleShape)
-                .background(page.accent.copy(alpha = 0.14f))
-                .border(1.dp, page.accent.copy(alpha = 0.4f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = page.icon,
-                contentDescription = null,
-                tint = page.accent,
-                modifier = Modifier.size(44.dp)
+            PrimaryAction(
+                text = "Get started",
+                onClick = onFinish,
+                modifier = Modifier.width(280.dp)
             )
         }
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        Text(
-            text = page.title,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = colors.onSurface,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = page.description,
-            style = MaterialTheme.typography.bodyLarge,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 480.dp)
-        )
     }
 }
 
-@Preview(showBackground = true, widthDp = 800, heightDp = 600)
+@Composable
+private fun StepIcon(step: Step) {
+    Icon(
+        imageVector = step.icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(36.dp)
+    )
+}
+
+@Composable
+private fun StepText(step: Step) {
+    Text(
+        text = step.title,
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = step.description,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Preview(widthDp = 1024, heightDp = 640)
 @Composable
 private fun OnboardingPreview() {
-    AeroEyeTheme(darkTheme = true) {
+    AeroEyeTheme {
         OnboardingScreen(onFinish = {})
     }
 }

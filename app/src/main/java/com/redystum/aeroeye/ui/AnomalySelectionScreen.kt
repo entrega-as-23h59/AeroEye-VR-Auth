@@ -1,38 +1,49 @@
 package com.redystum.aeroeye.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.redystum.aeroeye.data.ActionResult
 import com.redystum.aeroeye.data.AeroEyeSession
 import com.redystum.aeroeye.data.Anomaly
 import com.redystum.aeroeye.data.AnomalyType
 import com.redystum.aeroeye.ui.theme.AeroEyeTheme
+import com.redystum.aeroeye.ui.theme.TypeNoise
+import com.redystum.aeroeye.ui.theme.TypeOil
+import com.redystum.aeroeye.ui.theme.TypeSmoke
+import com.redystum.aeroeye.ui.theme.TypeTemperature
+import com.redystum.aeroeye.ui.theme.TypeUnknown
 import kotlinx.coroutines.launch
 
-private val DoneColor = Color(0xFF81C784)
+private val ListPaneWidth = 336.dp
 
+/**
+ * List of anomalies next to the details of the selected one. Narrow windows show one at a time:
+ * the list first, then the details once an anomaly is tapped.
+ */
 @Composable
 fun AnomalySelectionScreen(
     session: AeroEyeSession,
@@ -47,22 +58,12 @@ fun AnomalySelectionScreen(
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val anomalies = session.anomalies
 
-    var enterTarget by remember { mutableStateOf<Anomaly?>(null) }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var doneTarget by remember { mutableStateOf<Anomaly?>(null) }
     var completingId by remember { mutableStateOf<String?>(null) }
     var startingId by remember { mutableStateOf<String?>(null) }
-
-    val total = session.anomalies.size
-    val pending = session.anomalies.count { !it.done }
-    val subtitle = when {
-        isLoading && total == 0 -> "Fetching anomalies assigned to you..."
-        loadError != null && total == 0 -> "Anomalies could not be loaded"
-        total == 0 -> "No anomalies are assigned to this account"
-        pending == 0 -> "All $total anomalies are marked as done"
-        pending == total -> if (total == 1) "1 anomaly assigned to you" else "$total anomalies assigned to you"
-        else -> "$pending of $total anomalies still pending"
-    }
 
     fun markAsDone(anomaly: Anomaly) {
         if (completingId != null) return
@@ -82,7 +83,6 @@ fun AnomalySelectionScreen(
 
     fun enterVr(anomaly: Anomaly) {
         if (startingId != null) return
-        enterTarget = null
         startingId = anomaly.id
         scope.launch {
             val result = onSelect(anomaly)
@@ -93,87 +93,125 @@ fun AnomalySelectionScreen(
         }
     }
 
-    Box(
+    val details: @Composable (Anomaly, Modifier) -> Unit = { anomaly, modifier ->
+        AnomalyDetails(
+            anomaly = anomaly,
+            isStarting = startingId == anomaly.id,
+            isCompleting = completingId == anomaly.id,
+            isBusy = startingId != null || completingId != null,
+            onEnterVr = { enterVr(anomaly) },
+            onMarkDone = { doneTarget = anomaly },
+            modifier = modifier
+        )
+    }
+
+    val status: @Composable (Modifier) -> Unit = { modifier ->
+        ListStatus(
+            isLoading = isLoading,
+            loadError = loadError,
+            onRetry = onRetry,
+            modifier = modifier
+        )
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        colors.primary.copy(alpha = 0.14f),
-                        colors.background
-                    ),
-                    radius = 1100f
-                )
-            )
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+            .background(colors.background)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 1200.dp)
-                .align(Alignment.TopCenter)
-        ) {
-            Header(accountLabel = accountLabel, onLogout = onLogout)
+        val isWide = maxWidth >= WideLayoutMinWidth
+        val picked = anomalies.firstOrNull { it.id == selectedId }
 
-            Spacer(modifier = Modifier.height(24.dp))
+        if (isWide) {
+            val current = picked ?: anomalies.firstOrNull { !it.done } ?: anomalies.firstOrNull()
 
-            Text(
-                text = "Choose an anomaly",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = colors.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            when {
-                isLoading && session.anomalies.isEmpty() -> LoadingState()
-                loadError != null && session.anomalies.isEmpty() ->
-                    LoadErrorState(message = loadError, onRetry = onRetry)
-                session.anomalies.isEmpty() -> EmptyState()
-                else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 340.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(session.anomalies, key = { it.id }) { anomaly ->
-                        AnomalyCard(
-                            anomaly = anomaly,
-                            isCompleting = completingId == anomaly.id,
-                            isStarting = startingId == anomaly.id,
-                            onEnter = { if (!anomaly.done) enterTarget = anomaly },
-                            onRequestMarkDone = { doneTarget = anomaly }
+            Row(modifier = Modifier.fillMaxSize()) {
+                AnomalyListPane(
+                    anomalies = anomalies,
+                    selectedId = current?.id,
+                    accountLabel = accountLabel,
+                    onPick = { selectedId = it.id },
+                    onLogout = onLogout,
+                    modifier = Modifier
+                        .width(ListPaneWidth)
+                        .fillMaxHeight()
+                        .background(colors.surfaceContainer)
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Start + WindowInsetsSides.Vertical
+                            )
                         )
-                    }
-                }
+                )
+
+                val paneModifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.End + WindowInsetsSides.Vertical
+                        )
+                    )
+                    .padding(horizontal = 48.dp, vertical = 32.dp)
+
+                if (current != null) details(current, paneModifier) else status(paneModifier)
             }
+        } else if (picked != null) {
+            BackHandler { selectedId = null }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+            ) {
+                IconButton(
+                    onClick = { selectedId = null },
+                    modifier = Modifier
+                        .padding(start = 12.dp, top = 8.dp)
+                        .size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back to the list",
+                        tint = colors.onSurface
+                    )
+                }
+                details(
+                    picked,
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 16.dp)
+                )
+            }
+        } else {
+            AnomalyListPane(
+                anomalies = anomalies,
+                selectedId = null,
+                accountLabel = accountLabel,
+                onPick = { selectedId = it.id },
+                onLogout = onLogout,
+                emptyContent = { status(Modifier.fillMaxSize().padding(24.dp)) },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+            )
         }
 
+        // Right above the action buttons, so it covers neither them nor the heading
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(16.dp)
-        )
-    }
-
-    enterTarget?.let { anomaly ->
-        EnterVrDialog(
-            anomaly = anomaly,
-            onDismiss = { enterTarget = null },
-            onConfirm = { enterVr(anomaly) }
-        )
+                .safeDrawingPadding()
+                .padding(start = if (isWide) ListPaneWidth else 0.dp, bottom = 96.dp)
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                shape = ItemShape,
+                containerColor = colors.surfaceContainerHighest,
+                contentColor = colors.onSurface
+            )
+        }
     }
 
     doneTarget?.let { anomaly ->
@@ -186,321 +224,294 @@ fun AnomalySelectionScreen(
 }
 
 @Composable
-private fun Header(accountLabel: String, onLogout: () -> Unit) {
+private fun AnomalyListPane(
+    anomalies: List<Anomaly>,
+    selectedId: String?,
+    accountLabel: String,
+    onPick: (Anomaly) -> Unit,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier,
+    emptyContent: @Composable () -> Unit = {}
+) {
+    val colors = MaterialTheme.colorScheme
+
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Anomalies",
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            AeroEyeMark(modifier = Modifier.width(60.dp))
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (anomalies.isEmpty()) {
+                emptyContent()
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(anomalies, key = { it.id }) { anomaly ->
+                        AnomalyRow(
+                            anomaly = anomaly,
+                            selected = anomaly.id == selectedId,
+                            onClick = { onPick(anomaly) }
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = colors.outlineVariant)
+
+        Row(
+            modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = accountLabel.ifBlank { "Signed in" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onLogout, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.Logout,
+                    contentDescription = "Sign out",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnomalyRow(anomaly: Anomaly, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ItemShape)
+            .background(if (selected) colors.surfaceContainerHighest else Color.Transparent)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(colors.primaryContainer)
-                .border(1.dp, colors.primary.copy(alpha = 0.4f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.FlightTakeoff,
-                contentDescription = null,
-                tint = colors.onPrimaryContainer,
-                modifier = Modifier.size(22.dp)
-            )
-        }
+        TypeIcon(type = anomaly.type, size = 44.dp)
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "AeroEye VR",
+                text = anomaly.machineLabel(),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+            // Anomalies of the same machine look alike, the drone tells them apart
             Text(
-                text = if (accountLabel.isBlank()) "Signed in" else "Signed in as $accountLabel",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant
+                text = "${anomaly.type.label} · ${anomaly.droneLabel()}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        IconButton(onClick = onLogout) {
+        if (anomaly.done || anomaly.inProgress) {
+            Spacer(modifier = Modifier.width(8.dp))
             Icon(
-                imageVector = Icons.Outlined.Logout,
-                contentDescription = "Sign out",
-                tint = colors.onSurfaceVariant
+                imageVector = if (anomaly.done) Icons.Outlined.CheckCircle else Icons.Outlined.Timelapse,
+                contentDescription = anomaly.statusLabel(),
+                tint = colors.primary,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
 }
 
 @Composable
-private fun AnomalyCard(
+private fun AnomalyDetails(
     anomaly: Anomaly,
-    isCompleting: Boolean,
     isStarting: Boolean,
-    onEnter: () -> Unit,
-    onRequestMarkDone: () -> Unit
+    isCompleting: Boolean,
+    isBusy: Boolean,
+    onEnterVr: () -> Unit,
+    onMarkDone: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
-    val accent = anomaly.type.accentColor()
 
-    Card(
-        onClick = onEnter,
-        enabled = !anomaly.done && !isCompleting && !isStarting,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = colors.surfaceContainer,
-            disabledContainerColor = colors.surfaceContainerLow
-        ),
-        border = BorderStroke(1.dp, colors.outlineVariant),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.alpha(if (anomaly.done) 0.55f else 1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(accent.copy(alpha = 0.16f))
-                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = anomaly.type.icon(),
-                        contentDescription = anomaly.type.label,
-                        tint = accent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(14.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = anomaly.businessName.ifBlank { "Anomaly #${anomaly.id}" },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    MetaRow(
-                        icon = Icons.Outlined.Factory,
-                        text = anomaly.factoryName.ifBlank { "Unknown factory" }
-                    )
-
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    MetaRow(
-                        icon = Icons.Outlined.PrecisionManufacturing,
-                        text = anomaly.machine.ifBlank { "Unknown machine" }
-                    )
-
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    MetaRow(icon = Icons.Outlined.Flight, text = anomaly.droneLabel())
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                if (isStarting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (anomaly.done) Icons.Outlined.CheckCircle else Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = if (anomaly.done) DoneColor else colors.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TypePill(type = anomaly.type, accent = accent)
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                if (anomaly.done) {
-                    DoneBadge()
-                } else {
-                    MarkDoneButton(isCompleting = isCompleting, onClick = onRequestMarkDone)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MarkDoneButton(isCompleting: Boolean, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        enabled = !isCompleting,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-    ) {
-        if (isCompleting) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
-                strokeWidth = 2.dp
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Saving...", style = MaterialTheme.typography.labelMedium)
-        } else {
-            Icon(
-                imageVector = Icons.Outlined.CheckCircle,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Mark as done", style = MaterialTheme.typography.labelMedium)
-        }
-    }
-}
-
-@Composable
-private fun DoneBadge() {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(DoneColor.copy(alpha = 0.14f))
-            .border(1.dp, DoneColor.copy(alpha = 0.35f), RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.CheckCircle,
-            contentDescription = null,
-            tint = DoneColor,
-            modifier = Modifier.size(14.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = "Done",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = DoneColor
-        )
-    }
-}
-
-/** Anomalies of the same machine look alike, so show which drone each one belongs to. */
-private fun Anomaly.droneLabel(): String =
-    (droneId?.let { "Drone $it" } ?: "No drone") + " · Anomaly #$id"
-
-@Composable
-private fun MetaRow(icon: ImageVector, text: String) {
-    val colors = MaterialTheme.colorScheme
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(14.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun TypePill(type: AnomalyType, accent: Color) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(accent.copy(alpha = 0.14f))
-            .border(1.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
+    Column(modifier = modifier) {
+        Column(
             modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(accent)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = type.label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = accent
-        )
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TypeIcon(type = anomaly.type, size = 56.dp)
+                Spacer(modifier = Modifier.width(16.dp))
+                Text(
+                    text = anomaly.type.label,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = anomaly.type.accentColor()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = anomaly.machineLabel(),
+                style = MaterialTheme.typography.displaySmall,
+                color = colors.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            Column(modifier = Modifier.widthIn(max = 560.dp)) {
+                Fact(label = "Business", value = anomaly.businessName.ifBlank { "Unknown" })
+                Fact(label = "Factory", value = anomaly.factoryName.ifBlank { "Unknown" })
+                Fact(label = "Drone", value = anomaly.droneLabel())
+                Fact(label = "Anomaly", value = "#${anomaly.id}")
+                Fact(label = "Status", value = anomaly.statusLabel(), last = true)
+            }
+        }
+
+        if (!anomaly.done) {
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier.widthIn(max = 560.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PrimaryAction(
+                    text = when {
+                        isStarting -> "Starting..."
+                        anomaly.inProgress -> "Resume VR"
+                        else -> "Enter VR"
+                    },
+                    icon = Icons.Outlined.ViewInAr,
+                    enabled = !isBusy,
+                    loading = isStarting,
+                    onClick = onEnterVr,
+                    modifier = Modifier.weight(1f)
+                )
+                SecondaryAction(
+                    text = if (isCompleting) "Saving..." else "Mark as done",
+                    enabled = !isBusy,
+                    loading = isCompleting,
+                    onClick = onMarkDone
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun EnterVrDialog(
-    anomaly: Anomaly,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
+private fun Fact(label: String, value: String, last: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+
+    Row(modifier = Modifier.padding(vertical = 13.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.width(120.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+    }
+    if (!last) HorizontalDivider(color = colors.outlineVariant)
+}
+
+/** Shown instead of the details while there is no anomaly to display. */
+@Composable
+private fun ListStatus(
+    isLoading: Boolean,
+    loadError: String?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Outlined.ViewInAr,
-                contentDescription = null,
-                tint = colors.primary
-            )
-        },
-        title = { Text("Enter VR mode?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "You're about to enter VR mode for " +
-                        "${anomaly.businessName.ifBlank { "this business" }} to fix a " +
-                        "${anomaly.type.label.lowercase()} anomaly."
-                )
-                Text(
-                    text = anomaly.droneLabel(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurface
-                )
-                Text(
-                    text = "Factory: ${anomaly.factoryName.ifBlank { "Unknown" }}\n" +
-                        "Machine: ${anomaly.machine.ifBlank { "Unknown" }}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = onConfirm) {
-                Icon(
-                    imageVector = Icons.Outlined.ViewInAr,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Continue")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            when {
+                isLoading -> {
+                    CircularProgressIndicator(modifier = Modifier.size(40.dp), strokeWidth = 3.dp)
+                    Spacer(modifier = Modifier.height(20.dp))
+                    StatusMessage("Loading your anomalies...")
+                }
+
+                loadError != null -> {
+                    StatusIcon(Icons.Outlined.CloudOff, colors.error)
+                    StatusTitle("Could not load anomalies")
+                    StatusMessage(loadError)
+                    Spacer(modifier = Modifier.height(24.dp))
+                    PrimaryAction(text = "Try again", onClick = onRetry)
+                }
+
+                else -> {
+                    StatusIcon(Icons.Outlined.TaskAlt, colors.primary)
+                    StatusTitle("Nothing to fix right now")
+                    StatusMessage("New anomalies assigned to you will appear here.")
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun StatusIcon(icon: ImageVector, tint: Color) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier.size(56.dp)
+    )
+    Spacer(modifier = Modifier.height(20.dp))
+}
+
+@Composable
+private fun StatusTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.headlineMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        textAlign = TextAlign.Center
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+}
+
+@Composable
+private fun StatusMessage(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.widthIn(max = 420.dp)
     )
 }
 
@@ -510,51 +521,25 @@ private fun MarkDoneDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Outlined.CheckCircle,
-                contentDescription = null,
-                tint = colors.error
-            )
-        },
         title = { Text("Mark as done?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "You're about to mark the ${anomaly.type.label.lowercase()} anomaly on " +
-                        "${anomaly.machine.ifBlank { "this machine" }} as done."
-                )
-                Text(
-                    text = "${anomaly.businessName.ifBlank { "Unknown business" }} · " +
-                        anomaly.factoryName.ifBlank { "Unknown factory" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant
-                )
-                Text(
-                    text = "This action is irreversible.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.error
-                )
-            }
+            Text(
+                text = "The ${anomaly.type.label.lowercase()} problem on " +
+                    "${anomaly.machine.ifBlank { "this machine" }} " +
+                    "(${anomaly.droneLabel()}, anomaly #${anomaly.id}) will be closed. " +
+                    "This cannot be undone.",
+                style = MaterialTheme.typography.bodyLarge
+            )
         },
         confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.error,
-                    contentColor = colors.onError
-                )
-            ) {
-                Text("Mark as done")
+            Button(onClick = onConfirm, modifier = Modifier.height(48.dp)) {
+                Text("Yes, it's done")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
                 Text("Cancel")
             }
         }
@@ -562,104 +547,33 @@ private fun MarkDoneDialog(
 }
 
 @Composable
-private fun LoadingState() {
-    val colors = MaterialTheme.colorScheme
+private fun TypeIcon(type: AnomalyType, size: Dp) {
+    val accent = type.accentColor()
 
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 64.dp),
+            .size(size)
+            .clip(ItemShape)
+            .background(accent.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(32.dp),
-                strokeWidth = 3.dp
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "Loading your anomalies...",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant
-            )
-        }
+        Icon(
+            imageVector = type.icon(),
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(size / 2)
+        )
     }
 }
 
-@Composable
-private fun LoadErrorState(message: String, onRetry: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun Anomaly.machineLabel(): String = machine.ifBlank { "Unknown machine" }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 48.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Outlined.CloudOff,
-                contentDescription = null,
-                tint = colors.error,
-                modifier = Modifier.size(44.dp)
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Could not load anomalies",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurface
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = onRetry) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Try again")
-            }
-        }
-    }
-}
+private fun Anomaly.droneLabel(): String = droneId?.let { "Drone $it" } ?: "No drone"
 
-@Composable
-private fun EmptyState() {
-    val colors = MaterialTheme.colorScheme
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 48.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Outlined.Inbox,
-                contentDescription = null,
-                tint = colors.onSurfaceVariant,
-                modifier = Modifier.size(44.dp)
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Nothing to fix right now",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurface
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Anomalies will appear here once the server assigns them.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant
-            )
-        }
-    }
+private fun Anomaly.statusLabel(): String = when {
+    done -> "Done"
+    inProgress -> "In progress"
+    else -> "Waiting"
 }
 
 private fun AnomalyType.icon(): ImageVector = when (this) {
@@ -671,62 +585,38 @@ private fun AnomalyType.icon(): ImageVector = when (this) {
 }
 
 private fun AnomalyType.accentColor(): Color = when (this) {
-    AnomalyType.TEMPERATURE -> Color(0xFFFF8A65)
-    AnomalyType.NOISE -> Color(0xFF64B5F6)
-    AnomalyType.SMOKE -> Color(0xFF90A4AE)
-    AnomalyType.OIL_LEAKAGE -> Color(0xFFFFD54F)
-    AnomalyType.UNKNOWN -> Color(0xFFB39DDB)
+    AnomalyType.TEMPERATURE -> TypeTemperature
+    AnomalyType.NOISE -> TypeNoise
+    AnomalyType.SMOKE -> TypeSmoke
+    AnomalyType.OIL_LEAKAGE -> TypeOil
+    AnomalyType.UNKNOWN -> TypeUnknown
 }
 
-@Preview(showBackground = true, widthDp = 1000, heightDp = 620)
+@Preview(widthDp = 1024, heightDp = 640)
 @Composable
 private fun AnomalySelectionPreview() {
-    AeroEyeTheme(darkTheme = true) {
+    fun sample(id: String, machine: String, type: AnomalyType, inProgress: Boolean = false) = Anomaly(
+        id = id,
+        businessName = "Northline Manufacturing",
+        factoryName = "Porto Plant",
+        machine = machine,
+        type = type,
+        movementSocketUrl = "",
+        drawSocketUrl = "",
+        videoWebrtcUrl = "",
+        inProgress = inProgress,
+        droneId = "3"
+    )
+
+    AeroEyeTheme {
         AnomalySelectionScreen(
             session = AeroEyeSession(
                 laravelSessionToken = "preview-token",
                 anomalies = listOf(
-                    Anomaly(
-                        id = "1",
-                        businessName = "Northline Manufacturing",
-                        factoryName = "Porto Plant",
-                        machine = "CNC Mill 04",
-                        type = AnomalyType.TEMPERATURE,
-                        movementSocketUrl = "",
-                        drawSocketUrl = "",
-                        videoWebrtcUrl = ""
-                    ),
-                    Anomaly(
-                        id = "2",
-                        businessName = "Northline Manufacturing",
-                        factoryName = "Braga Plant",
-                        machine = "Hydraulic Press 12",
-                        type = AnomalyType.OIL_LEAKAGE,
-                        movementSocketUrl = "",
-                        drawSocketUrl = "",
-                        videoWebrtcUrl = "",
-                        done = true
-                    ),
-                    Anomaly(
-                        id = "3",
-                        businessName = "Atlantic Foods",
-                        factoryName = "Matosinhos Facility",
-                        machine = "Oven Line 3",
-                        type = AnomalyType.SMOKE,
-                        movementSocketUrl = "",
-                        drawSocketUrl = "",
-                        videoWebrtcUrl = ""
-                    ),
-                    Anomaly(
-                        id = "4",
-                        businessName = "Volt Dynamics",
-                        factoryName = "Aveiro Works",
-                        machine = "Compressor 02",
-                        type = AnomalyType.NOISE,
-                        movementSocketUrl = "",
-                        drawSocketUrl = "",
-                        videoWebrtcUrl = ""
-                    )
+                    sample("1", "CNC Mill 04", AnomalyType.TEMPERATURE),
+                    sample("2", "Hydraulic Press 12", AnomalyType.OIL_LEAKAGE, inProgress = true),
+                    sample("3", "Oven Line 3", AnomalyType.SMOKE),
+                    sample("4", "Compressor 02", AnomalyType.NOISE)
                 )
             ),
             accountLabel = "pilot@aeroeye.com",
